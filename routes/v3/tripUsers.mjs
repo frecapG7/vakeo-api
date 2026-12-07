@@ -4,6 +4,7 @@ import TripUser from "../../models/tripUserModel.mjs";
 import { addSeatsToTrip, getTripUserById, getTripUserByToken, rotateTripUserToken } from "../../services/tripUserService.mjs";
 import { resolveEncodedTripId } from "../../services/idEncoderService.mjs";
 import { requireMembership, requireReadAccess, requireSeatOwnership } from "../../services/validationService.mjs";
+import { applyConsent } from "../../utils/consents.mjs";
 import { auth, optionalAuth } from "./auth.mjs";
 import { ForbiddenError, NotFoundError } from "../../utils/errors.mjs";
 
@@ -62,6 +63,9 @@ app.post("/trips/:tripId/users/bulk", auth, async (req, res) => {
 
 /**
  * PUT /trips/:tripId/users/:tripUserId — update a single trip user (member only).
+ * @body {object} - { name, avatar, restrictions, consent? } — the settings screen
+ *   sends the whole seat back, so `consent` carries both the acceptance of the
+ *   restrictions scope and its withdrawal (`revokedAt` filled).
  */
 app.put("/trips/:tripId/users/:tripUserId", auth, async (req, res) => {
     const rawId = resolveEncodedTripId(req.params.tripId);
@@ -72,10 +76,15 @@ app.put("/trips/:tripId/users/:tripUserId", auth, async (req, res) => {
         throw new ForbiddenError(`Error accessing trip user: user ${req.params.tripUserId} is no part of the trip ${trip._id}`);
 
     const user = await getTripUserById(req.params.tripUserId);
-    const { name, avatar, restrictions } = req.body;
+    const { name, avatar, restrictions, consent } = req.body;
     user.name = name;
     user.avatar = avatar;
     user.restrictions = restrictions;
+    // The consent view the client read is the payload it writes back, so an
+    // untouched consent is a no-op and a withdrawal just needs `revokedAt` set.
+    // Seat fields and consent land in the same save.
+    if (consent)
+        user.consent = applyConsent(user.consent, consent);
     const savedUser = await user.save();
     return res.status(200).json(savedUser);
 });

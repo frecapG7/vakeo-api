@@ -1,6 +1,7 @@
 import mongoose from "mongoose";
 import Trip from "../models/tripModel.mjs";
 import { InvalidError } from "../utils/errors.mjs";
+import { applyConsent } from "../utils/consents.mjs";
 import TripUser from "../models/tripUserModel.mjs";
 import crypto from "node:crypto";
 
@@ -58,6 +59,25 @@ export const rotateTripUserToken = async (tripUserId) => {
         { returnDocument: "after", ...options }
     ).select("+token");
     return updated?.token ?? null;
+}
+
+/**
+ * Record or withdraw a consent on an existing seat. The client resends its consent
+ * on every join and after every reinstall, so this is idempotent: replaying an
+ * already accepted version keeps the original acceptance date (utils/consents.mjs).
+ * Read-modify-write on a single seat — the only concurrency here is one client
+ * joining from one device, and a lost duplicate is sent again on the next join.
+ * @param {string} tripUserId
+ * @param {object} consent - { [scope]: { version, acceptedAt?, revokedAt? } }
+ * @returns {Promise<object|null>} the updated TripUser, or null when the seat is gone
+ */
+export const setConsent = async (tripUserId, consent) => {
+    const user = await TripUser.findById(tripUserId);
+    if (!user)
+        return null;
+    user.consent = applyConsent(user.consent, consent);
+    await user.save();
+    return user;
 }
 
 /**
@@ -128,11 +148,21 @@ export const createTripUser = async (user, options = {}) => {
 }
 
 
-export const buildTripUser = ({name, avatar}) => {
-    return new TripUser({
+/**
+ * Build an unsaved seat. `consent` is optional: it is recorded on the creation
+ * write itself, so a seat never exists for one round-trip without the consent its
+ * holder just accepted.
+ * @param {object} user - { name, avatar, consent? }
+ * @returns {object} the unsaved TripUser
+ */
+export const buildTripUser = ({ name, avatar, consent }) => {
+    const user = new TripUser({
         name,
         avatar,
     });
+    if (consent)
+        user.consent = applyConsent(undefined, consent);
+    return user;
 }
 
 /**
