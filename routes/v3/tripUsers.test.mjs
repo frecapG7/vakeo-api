@@ -149,6 +149,10 @@ describe("POST /trips/:tripId/users/:tripUserId/rotate-token (seat owner only)",
 describe("PUT /trips/:tripId/users/:tripUserId (consent)", () => {
     const encoded = encodeId("trip123");
 
+    // Relative date: the server clamps any consent date in the future
+    const ACCEPTED_AT = new Date(Date.now() - 24 * 3600 * 1000);
+    const ACCEPTED_ISO = ACCEPTED_AT.toISOString();
+
     // Plain object on purpose: the route returns the saved seat as is, and the
     // `consent` view is derived by the model serialization (covered by
     // services/tripUserService.test.mjs), not here.
@@ -177,14 +181,14 @@ describe("PUT /trips/:tripId/users/:tripUserId (consent)", () => {
         const seat = fakeSeat();
         mockTripUserService.getTripUserById.mockResolvedValueOnce(seat);
 
-        const consent = { restrictions: { version: "1", acceptedAt: "2026-12-01T10:00:00.000Z" } };
+        const consent = { restrictions: { version: "1", acceptedAt: ACCEPTED_ISO } };
         const res = await put({ name: "Alice", avatar: "img", restrictions: ["halal"], consent });
 
         expect(res.status).toBe(200);
         const body = await res.json();
         expect(body.restrictions).toEqual(["halal"]);
         expect(body.consent.restrictions.version).toBe("1");
-        expect(body.consent.restrictions.acceptedAt).toBe("2026-12-01T10:00:00.000Z");
+        expect(body.consent.restrictions.acceptedAt).toBe(ACCEPTED_ISO);
         expect(body.consent.restrictions.revokedAt).toBeNull();
         expect(seat.save).toHaveBeenCalled();
     });
@@ -195,7 +199,7 @@ describe("PUT /trips/:tripId/users/:tripUserId (consent)", () => {
             consent: {
                 restrictions: {
                     version: "1",
-                    acceptedAt: new Date("2026-12-01T10:00:00.000Z"),
+                    acceptedAt: ACCEPTED_AT,
                     revokedAt: null,
                 },
             },
@@ -217,7 +221,7 @@ describe("PUT /trips/:tripId/users/:tripUserId (consent)", () => {
         expect(body.restrictions).toEqual([]);
         expect(new Date(body.consent.restrictions.revokedAt).toISOString()).toBe(revokedAt);
         // the acceptance date is the proof and must not move
-        expect(new Date(body.consent.restrictions.acceptedAt).toISOString()).toBe("2026-12-01T10:00:00.000Z");
+        expect(new Date(body.consent.restrictions.acceptedAt).toISOString()).toBe(ACCEPTED_ISO);
     });
 
     test("resending the same consent does not move the acceptance date (client round-trip)", async () => {
@@ -225,7 +229,7 @@ describe("PUT /trips/:tripId/users/:tripUserId (consent)", () => {
             consent: {
                 restrictions: {
                     version: "1",
-                    acceptedAt: new Date("2026-12-01T10:00:00.000Z"),
+                    acceptedAt: ACCEPTED_AT,
                     revokedAt: null,
                 },
             },
@@ -236,12 +240,12 @@ describe("PUT /trips/:tripId/users/:tripUserId (consent)", () => {
             name: "Alice",
             avatar: "img",
             restrictions: ["halal"],
-            consent: { restrictions: { version: "1", acceptedAt: "2026-12-01T10:00:00.000Z", revokedAt: null } },
+            consent: { restrictions: { version: "1", acceptedAt: ACCEPTED_ISO, revokedAt: null } },
         });
 
         expect(res.status).toBe(200);
         const body = await res.json();
-        expect(new Date(body.consent.restrictions.acceptedAt).toISOString()).toBe("2026-12-01T10:00:00.000Z");
+        expect(new Date(body.consent.restrictions.acceptedAt).toISOString()).toBe(ACCEPTED_ISO);
     });
 
     test("without consent in the body the consent is left untouched (older clients)", async () => {
@@ -249,7 +253,7 @@ describe("PUT /trips/:tripId/users/:tripUserId (consent)", () => {
             consent: {
                 cgu: {
                     version: "1",
-                    acceptedAt: new Date("2026-12-01T10:00:00.000Z"),
+                    acceptedAt: ACCEPTED_AT,
                     revokedAt: null,
                 },
             },
@@ -272,7 +276,7 @@ describe("PUT /trips/:tripId/users/:tripUserId (consent)", () => {
             name: "Alice",
             avatar: "img",
             restrictions: [],
-            consent: { cgv: { version: "1", acceptedAt: "2026-12-01T10:00:00.000Z" } },
+            consent: { cgv: { version: "1", acceptedAt: ACCEPTED_ISO } },
         });
 
         expect(res.status).toBe(422);

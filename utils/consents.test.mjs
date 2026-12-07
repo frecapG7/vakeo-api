@@ -1,5 +1,5 @@
 import { InvalidError } from "./errors.mjs";
-import { applyConsent } from "./consents.mjs";
+import { applyConsent, normalizeConsent } from "./consents.mjs";
 
 // Relative dates: the helper clamps anything in the future, so fixed dates would
 // make these tests depend on the machine clock.
@@ -150,6 +150,40 @@ describe("applyConsent — absent vs withdrawn", () => {
         expect(applyConsent(accepted, { restrictions: null })).toEqual(accepted);
         expect(applyConsent(accepted, undefined)).toEqual(accepted);
         expect(applyConsent(accepted, { cgu: ACCEPTED }).cgu.revokedAt).toBeNull();
+    });
+});
+
+describe("normalizeConsent — validate before any write", () => {
+    test("returns null when there is nothing to record", () => {
+        expect(normalizeConsent(undefined)).toBeNull();
+        expect(normalizeConsent(null)).toBeNull();
+        expect(normalizeConsent({})).toBeNull();
+        expect(normalizeConsent({ cgu: null })).toBeNull();
+    });
+
+    test("normalizes without applying: a withdrawal survives untouched", () => {
+        const normalized = normalizeConsent({
+            restrictions: { version: "  1  ", revokedAt: REVOKED_AT.toISOString() },
+        });
+
+        // trimmed, dated, but still a withdrawal — applying it to an empty record
+        // would silently drop it, which is why validation is split from application
+        expect(normalized.restrictions.version).toBe("1");
+        expect(normalized.restrictions.revokedAt).toEqual(REVOKED_AT);
+    });
+
+    test("clamps the dates it hands back", () => {
+        const normalized = normalizeConsent({ cgu: ACCEPTED });
+
+        expect(normalized.cgu.acceptedAt).toEqual(ACCEPTED_AT);
+        expect(normalized.cgu.revokedAt).toBeNull();
+    });
+
+    test("throws before any record is touched", () => {
+        expect(() => normalizeConsent({ cgv: ACCEPTED })).toThrow(/unknown scope/);
+        expect(() => normalizeConsent({ cgu: { version: 1 } })).toThrow(/version/);
+        expect(() => normalizeConsent({ cgu: { version: "1", acceptedAt: "nope" } })).toThrow(/acceptedAt/);
+        expect(() => normalizeConsent("yes")).toThrow(InvalidError);
     });
 });
 

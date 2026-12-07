@@ -75,7 +75,10 @@ export const setConsent = async (tripUserId, consent) => {
     const user = await TripUser.findById(tripUserId);
     if (!user)
         return null;
-    user.consent = applyConsent(user.consent, consent);
+    const applied = applyConsent(user.consent, consent);
+    // An empty result means "nothing recorded": keep the field absent rather than
+    // storing an empty object, so absence still means "never asked".
+    user.consent = Object.keys(applied).length > 0 ? applied : undefined;
     await user.save();
     return user;
 }
@@ -168,8 +171,9 @@ export const buildTripUser = ({ name, avatar, consent }) => {
         name,
         avatar,
     });
-    if (consent)
-        user.consent = applyConsent(undefined, consent);
+    const applied = applyConsent(undefined, consent);
+    if (Object.keys(applied).length > 0)
+        user.consent = applied;
     return user;
 }
 
@@ -191,6 +195,11 @@ export const addSeatsToTrip = async (tripId, users) => {
             throw new InvalidError("Cannot add users: entries with `_id` are not supported — updates go through PUT /trips/:tripId/users/:tripUserId");
         if (!user?.name)
             throw new InvalidError("Cannot add user: `name` is required");
+        // A consent is given by the seat holder, never by whoever creates the seat:
+        // accepting it here would let a member pre-stamp a forged record on a seat
+        // someone else will claim, whose own replay of that version would then no-op.
+        if (user?.consent)
+            throw new InvalidError("Cannot add user: `consent` cannot be set on a seat entry — it is recorded when the holder accepts it");
     }
 
     const session = await mongoose.startSession();

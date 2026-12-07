@@ -70,7 +70,37 @@ const normalizeEntry = (scope, entry) => {
 };
 
 /**
+ * Validates and normalizes an incoming consent payload, without applying it.
+ *
+ * Split from `applyConsent` so callers that mutate before they can apply — a seat
+ * claim, a seat creation — can reject a bad payload *first*, instead of throwing
+ * after the write has landed.
+ *
+ * @param {object} incoming - { [scope]: { version, acceptedAt?, revokedAt? } }
+ * @returns {object|null} the normalized payload, null when there is nothing to record
+ */
+export const normalizeConsent = (incoming) => {
+    if (incoming == null)
+        return null;
+    if (typeof incoming !== "object" || Array.isArray(incoming))
+        throw new InvalidError("Invalid consent: expected an object keyed by scope");
+
+    const normalized = {};
+    for (const scope of Object.keys(incoming)) {
+        if (!CONSENT_SCOPES.includes(scope))
+            throw new InvalidError(`Invalid consent: unknown scope "${scope}"`);
+        // A missing scope means "not provided", never "withdrawn"
+        if (incoming[scope] == null)
+            continue;
+        normalized[scope] = normalizeEntry(scope, incoming[scope]);
+    }
+
+    return Object.keys(normalized).length > 0 ? normalized : null;
+};
+
+/**
  * Applies an incoming consent payload to the consent of a seat, without mutating it.
+ * The payload is fully validated before anything is applied (see normalizeConsent).
  *
  * - acceptance of a version already active: no-op. The client resends its consent on
  *   every join and after every reinstall, so replaying it must not move `acceptedAt`
@@ -84,20 +114,14 @@ const normalizeEntry = (scope, entry) => {
  * @param {object} incoming - { [scope]: { version, acceptedAt?, revokedAt? } }
  * @returns {object} the new consent
  */
-export const applyConsent = (consent, incoming = {}) => {
-    if (!incoming || typeof incoming !== "object" || Array.isArray(incoming))
-        throw new InvalidError("Invalid consent: expected an object keyed by scope");
-
+export const applyConsent = (consent, incoming) => {
     const applied = toPlainConsent(consent);
+    const normalized = normalizeConsent(incoming);
+    if (!normalized)
+        return applied;
 
-    for (const scope of Object.keys(incoming)) {
-        if (!CONSENT_SCOPES.includes(scope))
-            throw new InvalidError(`Invalid consent: unknown scope "${scope}"`);
-        // A missing scope means "not provided", never "withdrawn"
-        if (incoming[scope] == null)
-            continue;
-
-        const entry = normalizeEntry(scope, incoming[scope]);
+    for (const scope of Object.keys(normalized)) {
+        const entry = normalized[scope];
         const recorded = applied[scope];
 
         if (entry.revokedAt) {

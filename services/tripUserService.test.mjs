@@ -3,7 +3,8 @@ import mongoose from "mongoose";
 import TripUser from "../models/tripUserModel.mjs";
 import Trip from "../models/tripModel.mjs";
 import { applyConsent } from "../utils/consents.mjs";
-import { buildTripUser, releaseSeat } from "./tripUserService.mjs";
+import { InvalidError } from "../utils/errors.mjs";
+import { addSeatsToTrip, buildTripUser, releaseSeat } from "./tripUserService.mjs";
 
 
 describe("TripUser token — model & service (seat model)", () => {
@@ -52,8 +53,10 @@ describe("TripUser token — model & service (seat model)", () => {
  */
 
 describe("TripUser consent — RGPD records on the seat", () => {
-    const ACCEPTED = { version: "1", acceptedAt: "2026-12-01T10:00:00.000Z" };
-    const ACCEPTED_AT = new Date("2026-12-01T10:00:00.000Z");
+    // Relative dates: the helper clamps future dates, so a fixed one would fail on a
+    // clock that precedes it.
+    const ACCEPTED_AT = new Date(Date.now() - 24 * 3600 * 1000);
+    const ACCEPTED = { version: "1", acceptedAt: ACCEPTED_AT.toISOString() };
 
     test("buildTripUser records the consent it is given", () => {
         const user = buildTripUser({ name: "Alice", consent: { cgu: ACCEPTED, restrictions: ACCEPTED } });
@@ -130,6 +133,28 @@ describe("TripUser consent — RGPD records on the seat", () => {
         expect(withdrawn.restrictions.acceptedAt).toEqual(ACCEPTED_AT);
         // the helper works on a copy: the loaded seat is only changed by the caller's save
         expect(seat.consent.restrictions.revokedAt).toBeNull();
+    });
+
+    test("a withdrawal-only payload records nothing (no empty consent object)", () => {
+        const user = buildTripUser({
+            name: "Alice",
+            consent: { restrictions: { version: "1", revokedAt: new Date(Date.now() - 60_000).toISOString() } },
+        });
+
+        expect(user.consent).toBeUndefined();
+    });
+});
+
+describe("addSeatsToTrip — validation before any write", () => {
+
+    test("rejects a consent on a seat entry: a member cannot give it for someone else", async () => {
+        await expect(addSeatsToTrip("trip123", [{ name: "Bob", consent: { cgu: { version: "1" } } }]))
+            .rejects.toThrow(InvalidError);
+    });
+
+    test("still rejects an entry with an _id, and a missing name", async () => {
+        await expect(addSeatsToTrip("trip123", [{ _id: "seat1", name: "Bob" }])).rejects.toThrow(InvalidError);
+        await expect(addSeatsToTrip("trip123", [{}])).rejects.toThrow(InvalidError);
     });
 });
 

@@ -81,6 +81,16 @@ afterAll(async () => {
     await new Promise((r) => server.close(r));
 });
 
+// Helper: what the route hands to the service once the payload is normalized
+// (version trimmed, dates turned into Date objects, revokedAt defaulted to null).
+const normalizedConsent = (scope, acceptedAt) => ({
+    [scope]: { version: "1", acceptedAt, revokedAt: null },
+});
+
+// Relative date: the route clamps anything in the future
+const ACCEPTED_AT = new Date(Date.now() - 24 * 3600 * 1000);
+const ACCEPTED = { acceptedAt: ACCEPTED_AT.toISOString() };
+
 // Helper: a fake trip-like object
 const fakeTrip = (overrides = {}) => ({
     _id: "trip123",
@@ -190,6 +200,40 @@ describe("POST /trips (create — no auth, bootstrap)", () => {
         expect(res.status).toBe(201);
         const [seats] = mockTripUserService.createTripUsers.mock.calls.at(-1);
         expect(seats[0].consent).toBeUndefined();
+    });
+
+    test("rejects a consent on a seat entry — only the creator's seat gets one (422)", async () => {
+        mockTripUserService.createTripUsers.mockClear();
+
+        const res = await fetch(`${baseUrl}/trips`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+                name: "Summer",
+                users: [{ name: "Alice" }, { name: "Bob", consent: { cgu: { version: "1" } } }],
+            }),
+        });
+
+        expect(res.status).toBe(422);
+        // a creator must not be able to pre-stamp a consent on someone else's seat
+        expect(mockTripUserService.createTripUsers).not.toHaveBeenCalled();
+    });
+
+    test("rejects an invalid consent before creating any seat (422)", async () => {
+        mockTripUserService.createTripUsers.mockClear();
+
+        const res = await fetch(`${baseUrl}/trips`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+                name: "Summer",
+                users: [{ name: "Alice" }],
+                consent: { cgv: { version: "1" } },
+            }),
+        });
+
+        expect(res.status).toBe(422);
+        expect(mockTripUserService.createTripUsers).not.toHaveBeenCalled();
     });
 });
 
@@ -694,7 +738,7 @@ describe("POST /trips/:tripId/join", () => {
         mockTripUserService.claimSeat.mockResolvedValueOnce({ _id: "member2", name: "Bob", token: "tok-bob" });
         mockTripUserService.setConsent.mockClear();
 
-        const consent = { cgu: { version: "1", acceptedAt: "2026-12-01T10:00:00.000Z" } };
+        const consent = { cgu: { version: "1", ...ACCEPTED } };
         const res = await fetch(`${baseUrl}/trips/${encoded}/join`, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
@@ -702,7 +746,7 @@ describe("POST /trips/:tripId/join", () => {
         });
 
         expect(res.status).toBe(200);
-        expect(mockTripUserService.setConsent).toHaveBeenCalledWith("member2", consent);
+        expect(mockTripUserService.setConsent).toHaveBeenCalledWith("member2", normalizedConsent("cgu", ACCEPTED_AT));
     });
 
     test("join without consent writes nothing and does not error (older clients)", async () => {
@@ -721,6 +765,43 @@ describe("POST /trips/:tripId/join", () => {
         expect(mockTripUserService.setConsent).not.toHaveBeenCalled();
     });
 
+    test("an invalid consent is rejected before the seat is claimed (422)", async () => {
+        const encoded = encodeId("trip123");
+        mockTripService.getTrip.mockResolvedValueOnce(fakeTrip());
+        mockTripUserService.claimSeat.mockClear();
+        mockTripUserService.setConsent.mockClear();
+
+        const res = await fetch(`${baseUrl}/trips/${encoded}/join`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ tripUserId: "member2", consent: { cgu: { version: 1 } } }),
+        });
+
+        expect(res.status).toBe(422);
+        // claimSeat already minted a token: throwing afterwards would leave a seat
+        // claimed that nobody can ever reach, since the caller never gets the token
+        expect(mockTripUserService.claimSeat).not.toHaveBeenCalled();
+        expect(mockTripUserService.setConsent).not.toHaveBeenCalled();
+    });
+
+    test("an invalid consent is rejected before a seat switch releases the old seat (422)", async () => {
+        const encoded = encodeId("trip123");
+        mockTripUserService.getTripUserByToken.mockResolvedValueOnce(memberUser);
+        mockTripService.getTrip.mockResolvedValueOnce(fakeTrip());
+        mockTripUserService.switchSeat.mockClear();
+
+        const res = await fetch(`${baseUrl}/trips/${encoded}/join`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json", "x-user-token": "tok-alice" },
+            body: JSON.stringify({ tripUserId: "member2", consent: { restrictions: { version: 1 } } }),
+        });
+
+        expect(res.status).toBe(422);
+        // a switch releases the previous seat: throwing after it would leave the
+        // member without the seat they were sitting on
+        expect(mockTripUserService.switchSeat).not.toHaveBeenCalled();
+    });
+
     test("seat switch records the consent on the new seat, never on the one left", async () => {
         const encoded = encodeId("trip123");
         mockTripUserService.getTripUserByToken.mockResolvedValueOnce(memberUser);
@@ -728,7 +809,7 @@ describe("POST /trips/:tripId/join", () => {
         mockTripUserService.switchSeat.mockResolvedValueOnce({ _id: "member2", name: "Bob", token: "tok-bob" });
         mockTripUserService.setConsent.mockClear();
 
-        const consent = { restrictions: { version: "1", acceptedAt: "2026-12-01T10:00:00.000Z" } };
+        const consent = { restrictions: { version: "1", ...ACCEPTED } };
         const res = await fetch(`${baseUrl}/trips/${encoded}/join`, {
             method: "POST",
             headers: { "Content-Type": "application/json", "x-user-token": "tok-alice" },
@@ -736,7 +817,7 @@ describe("POST /trips/:tripId/join", () => {
         });
 
         expect(res.status).toBe(200);
-        expect(mockTripUserService.setConsent).toHaveBeenCalledWith("member2", consent);
+        expect(mockTripUserService.setConsent).toHaveBeenCalledWith("member2", normalizedConsent("restrictions", ACCEPTED_AT));
         expect(mockTripUserService.setConsent).not.toHaveBeenCalledWith("member1", expect.anything());
     });
 
@@ -746,7 +827,7 @@ describe("POST /trips/:tripId/join", () => {
         mockTripService.getTrip.mockResolvedValueOnce(fakeTrip());
         mockTripUserService.setConsent.mockClear();
 
-        const consent = { cgu: { version: "1", acceptedAt: "2026-12-01T10:00:00.000Z" } };
+        const consent = { cgu: { version: "1", ...ACCEPTED } };
         const res = await fetch(`${baseUrl}/trips/${encoded}/join`, {
             method: "POST",
             headers: { "Content-Type": "application/json", "x-user-token": "tok-alice" },
@@ -754,7 +835,7 @@ describe("POST /trips/:tripId/join", () => {
         });
 
         expect(res.status).toBe(200);
-        expect(mockTripUserService.setConsent).toHaveBeenCalledWith("member1", consent);
+        expect(mockTripUserService.setConsent).toHaveBeenCalledWith("member1", normalizedConsent("cgu", ACCEPTED_AT));
     });
 });
 
