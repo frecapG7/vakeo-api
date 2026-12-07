@@ -279,8 +279,10 @@ app.post("/:tripId/join", optionalAuth, async (req, res) => {
 
 /**
  * POST /:tripId/leave — release the caller's seat (auth required).
- * Clears the token on the TripUser. The seat becomes free for someone else.
- * Content stays linked to the TripUser ObjectId.
+ * The seat becomes free for someone else: `releaseSeat` clears the token *and*
+ * the art. 9 data of the holder (restrictions + their consent), so the next
+ * claimant never inherits preferences or a consent they did not give.
+ * Content (messages, votes…) stays linked to the TripUser ObjectId.
  */
 app.post("/:tripId/leave", auth, async (req, res) => {
     const rawId = resolveEncodedTripId(req.params.tripId);

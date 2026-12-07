@@ -98,7 +98,15 @@ export const claimSeat = async (tripUserId, options = {}) => {
 }
 
 /**
- * Release a seat by clearing its token. The seat becomes free for someone else.
+ * Release a seat: the seat becomes free for someone else, and everything that
+ * belonged to its previous holder goes with the token.
+ *
+ * `restrictions` are art. 9 data (halal, kosher, vegan…) and `consent` is their
+ * legal basis: keeping them on a free seat would hand the next claimant
+ * preferences they never expressed and a consent record they never gave. The seat
+ * is a slot, not a person, so erasing is the whole point (art. 5(1)(e), art. 17).
+ * `switchSeat` releases through this same function, so a seat switch cleans the
+ * seat being left too.
  * @param {object} [options] - mongoose options (e.g. session, for use in a transaction)
  * @param {string} tripUserId
  * @returns {Promise<object|null>}
@@ -106,7 +114,7 @@ export const claimSeat = async (tripUserId, options = {}) => {
 export const releaseSeat = async (tripUserId, options = {}) => {
     return await TripUser.findByIdAndUpdate(
         tripUserId,
-        { $unset: { token: "" } },
+        { $unset: { token: "", restrictions: "", consent: "" } },
         { returnDocument: "after", ...options }
     );
 }

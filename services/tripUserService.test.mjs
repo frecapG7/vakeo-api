@@ -1,8 +1,9 @@
+import { jest } from "@jest/globals";
 import mongoose from "mongoose";
 import TripUser from "../models/tripUserModel.mjs";
 import Trip from "../models/tripModel.mjs";
 import { applyConsent } from "../utils/consents.mjs";
-import { buildTripUser } from "./tripUserService.mjs";
+import { buildTripUser, releaseSeat } from "./tripUserService.mjs";
 
 
 describe("TripUser token — model & service (seat model)", () => {
@@ -129,5 +130,37 @@ describe("TripUser consent — RGPD records on the seat", () => {
         expect(withdrawn.restrictions.acceptedAt).toEqual(ACCEPTED_AT);
         // the helper works on a copy: the loaded seat is only changed by the caller's save
         expect(seat.consent.restrictions.revokedAt).toBeNull();
+    });
+});
+
+describe("releaseSeat — the freed seat carries nothing from its previous holder", () => {
+
+    afterEach(() => {
+        jest.restoreAllMocks();
+    });
+
+    test("clears the token, the art. 9 data and their consent in the same update", async () => {
+        const spy = jest.spyOn(TripUser, "findByIdAndUpdate").mockResolvedValueOnce(null);
+
+        await releaseSeat("member1");
+
+        // switchSeat releases the seat being left through this same call
+        expect(spy).toHaveBeenCalledWith(
+            "member1",
+            { $unset: { token: "", restrictions: "", consent: "" } },
+            { returnDocument: "after" }
+        );
+    });
+
+    test("keeps the seat identity and its options untouched (session passes through)", async () => {
+        const spy = jest.spyOn(TripUser, "findByIdAndUpdate").mockResolvedValueOnce(null);
+        const session = { id: "fake-session" };
+
+        await releaseSeat("member1", { session });
+
+        expect(spy.mock.calls[0][2]).toEqual({ returnDocument: "after", session });
+        // name/avatar are the slot, not the holder: they are never unset
+        expect(spy.mock.calls[0][1].$unset.name).toBeUndefined();
+        expect(spy.mock.calls[0][1].$unset.avatar).toBeUndefined();
     });
 });
