@@ -174,13 +174,14 @@ describe("POST /trips (create — no auth, bootstrap)", () => {
             body: JSON.stringify({
                 name: "Summer",
                 users: [{ name: "Alice" }, { name: "Bob" }],
-                consent: { cgu: { version: "1", acceptedAt: "2026-12-01T10:00:00.000Z" } },
+                consent: { cgu: { version: "1", ...ACCEPTED } },
             }),
         });
 
         expect(res.status).toBe(201);
         const [seats] = mockTripUserService.createTripUsers.mock.calls.at(-1);
         expect(seats[0].consent.cgu.version).toBe("1");
+        expect(seats[0].consent.cgu.acceptedAt).toEqual(ACCEPTED_AT);
         expect(seats[1].consent).toBeUndefined();
         // the trip document itself never carries the consent
         expect(mockTripService.createTrip.mock.calls.at(-1)[0].consent).toBeUndefined();

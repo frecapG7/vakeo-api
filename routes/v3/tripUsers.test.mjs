@@ -338,6 +338,41 @@ describe("PUT /trips/:tripId/users/:tripUserId (consent)", () => {
         expect(seat.save).not.toHaveBeenCalled();
     });
 
+    test("a future acceptance date is clamped on this path too", async () => {
+        const seat = fakeSeat();
+        mockTripUserService.getTripUserById.mockResolvedValueOnce(seat);
+
+        // a hostile or wrong device clock must not date the acceptance in the future
+        const before = Date.now();
+        const res = await put({
+            name: "Alice",
+            avatar: "img",
+            restrictions: ["halal"],
+            consent: { restrictions: { version: "1", acceptedAt: new Date(before + 48 * 3600 * 1000).toISOString() } },
+        });
+
+        expect(res.status).toBe(200);
+        const body = await res.json();
+        expect(new Date(body.consent.restrictions.acceptedAt).getTime()).toBeGreaterThanOrEqual(before);
+        expect(new Date(body.consent.restrictions.acceptedAt).getTime()).toBeLessThanOrEqual(Date.now());
+    });
+
+    test("a numeric version is rejected (422) even though mongoose would cast it", async () => {
+        const seat = fakeSeat();
+        mockTripUserService.getTripUserById.mockResolvedValueOnce(seat);
+
+        const res = await put({
+            name: "Alice",
+            avatar: "img",
+            restrictions: [],
+            consent: { cgu: { version: 1, acceptedAt: ACCEPTED_ISO } },
+        });
+
+        expect(res.status).toBe(422);
+        expect(seat.consent).toBeUndefined();
+        expect(seat.save).not.toHaveBeenCalled();
+    });
+
     test("an unknown scope is rejected (422) and nothing is saved", async () => {
         const seat = fakeSeat();
         mockTripUserService.getTripUserById.mockResolvedValueOnce(seat);

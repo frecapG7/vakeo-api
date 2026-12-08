@@ -87,7 +87,9 @@ app.put("/trips/:tripId/users/:tripUserId", auth, async (req, res) => {
     user.restrictions = restrictions;
     // The consent view the client read is the payload it writes back, so an
     // untouched consent is a no-op and a withdrawal just needs `revokedAt` set.
-    // Seat fields and consent land in the same save.
+    // Seat fields and consent land in the same save. `applyConsent` normalizes and
+    // validates the payload itself (date clamp, string version, known scope), so an
+    // invalid one rejects in 422 here too, before the save.
     if (consent)
         user.consent = storedConsent(applyConsent(user.consent, consent));
     const savedUser = await user.save();
