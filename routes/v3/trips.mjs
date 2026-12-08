@@ -197,16 +197,19 @@ app.post("/:tripId/join", optionalAuth, async (req, res) => {
         ? String(req.user._id)
         : null;
 
-    // Recorded on the seat actually held, never on the one being left: the previous
-    // seat goes back to the pool and must not carry someone else's consent record.
-    const recordConsent = async (seatId) => {
-        if (consent)
-            await setConsent(seatId, consent);
-    };
+    // Claim or switch, with the consent in the same write: recording it afterwards
+    // would leave the target seat claimed with a token the caller never gets, or a
+    // switcher without the seat they just left. Never on the seat being left — it
+    // goes back to the pool and must not carry someone else's consent record.
+    const claimOrSwitch = (seatId) => previousSeatId
+        ? switchSeat(previousSeatId, seatId, { consent })
+        : claimSeat(seatId, { consent });
 
-    // Claiming the seat already held: nothing to switch, echo the current identity
+    // Claiming the seat already held: no identity write, so the consent is recorded
+    // on its own (idempotent read-modify-write, see utils/consents.mjs)
     if (previousSeatId && String(tripUserId) === previousSeatId) {
-        await recordConsent(previousSeatId);
+        if (consent)
+            await setConsent(previousSeatId, consent);
         return res.status(200).json({
             user: { _id: req.user._id, name: req.user.name, avatar: req.user.avatar },
             token: req.user.token,
@@ -227,13 +230,9 @@ app.post("/:tripId/join", optionalAuth, async (req, res) => {
         if (!trip.users.some((u) => u.toString() === String(tripUserId)))
             throw new ForbiddenError("This seat is not part of this trip");
 
-        const claimed = previousSeatId
-            ? await switchSeat(previousSeatId, tripUserId)
-            : await claimSeat(tripUserId);
+        const claimed = await claimOrSwitch(tripUserId);
         if (!claimed)
             throw new ForbiddenError("This seat is already taken");
-
-        await recordConsent(claimed._id);
 
         return res.status(200).json({
             user: { _id: claimed._id, name: claimed.name, avatar: claimed.avatar },
@@ -247,13 +246,9 @@ app.post("/:tripId/join", optionalAuth, async (req, res) => {
         if (!trip.users.some((u) => u.toString() === String(tripUserId)))
             throw new ForbiddenError("This seat is not part of this trip");
 
-        const claimed = previousSeatId
-            ? await switchSeat(previousSeatId, tripUserId)
-            : await claimSeat(tripUserId);
+        const claimed = await claimOrSwitch(tripUserId);
         if (!claimed)
             throw new ForbiddenError("This seat is already taken");
-
-        await recordConsent(claimed._id);
 
         return res.status(200).json({
             user: { _id: claimed._id, name: claimed.name, avatar: claimed.avatar },
@@ -269,11 +264,7 @@ app.post("/:tripId/join", optionalAuth, async (req, res) => {
         const [newUser] = await addSeatsToTrip(rawId, [{ name, avatar }]);
 
         // Mint token on the new seat (releasing the previous one if this is a switch)
-        const claimed = previousSeatId
-            ? await switchSeat(previousSeatId, newUser._id)
-            : await claimSeat(newUser._id);
-
-        await recordConsent(claimed._id);
+        const claimed = await claimOrSwitch(newUser._id);
 
         return res.status(200).json({
             user: { _id: claimed._id, name: claimed.name, avatar: claimed.avatar },

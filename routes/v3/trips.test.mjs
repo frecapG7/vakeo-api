@@ -600,7 +600,7 @@ describe("POST /trips/:tripId/join", () => {
         const body = await res.json();
         expect(body.user._id).toBe("member2");
         expect(body.token).toBe("tok-bob");
-        expect(mockTripUserService.switchSeat).toHaveBeenCalledWith("member1", "member2");
+        expect(mockTripUserService.switchSeat).toHaveBeenCalledWith("member1", "member2", { consent: null });
         expect(mockTripUserService.claimSeat).not.toHaveBeenCalled();
         expect(mockTripUserService.releaseSeat).not.toHaveBeenCalled();
     });
@@ -617,7 +617,7 @@ describe("POST /trips/:tripId/join", () => {
             body: JSON.stringify({ tripUserId: "member2" }),
         });
         expect(res.status).toBe(403);
-        expect(mockTripUserService.switchSeat).toHaveBeenCalledWith("member1", "member2");
+        expect(mockTripUserService.switchSeat).toHaveBeenCalledWith("member1", "member2", { consent: null });
     });
 
     test("private trip: member switches seat without joinToken (200)", async () => {
@@ -635,7 +635,7 @@ describe("POST /trips/:tripId/join", () => {
             body: JSON.stringify({ tripUserId: "member2" }),
         });
         expect(res.status).toBe(200);
-        expect(mockTripUserService.switchSeat).toHaveBeenCalledWith("member1", "member2");
+        expect(mockTripUserService.switchSeat).toHaveBeenCalledWith("member1", "member2", { consent: null });
         expect(mockJoinTokenService.verifyJoinToken).not.toHaveBeenCalled();
     });
 
@@ -679,7 +679,7 @@ describe("POST /trips/:tripId/join", () => {
         expect(res.status).toBe(200);
         const body = await res.json();
         expect(body.user.name).toBe("Charlie");
-        expect(mockTripUserService.switchSeat).toHaveBeenCalledWith("member1", "newuser");
+        expect(mockTripUserService.switchSeat).toHaveBeenCalledWith("member1", "newuser", { consent: null });
     });
 
     test("member calling join with no target seat: echoes current identity (200)", async () => {
@@ -714,7 +714,7 @@ describe("POST /trips/:tripId/join", () => {
             body: JSON.stringify({ tripUserId: "member2" }),
         });
         expect(res.status).toBe(200);
-        expect(mockTripUserService.claimSeat).toHaveBeenCalledWith("member2");
+        expect(mockTripUserService.claimSeat).toHaveBeenCalledWith("member2", { consent: null });
         expect(mockTripUserService.switchSeat).not.toHaveBeenCalled();
     });
 
@@ -746,7 +746,10 @@ describe("POST /trips/:tripId/join", () => {
         });
 
         expect(res.status).toBe(200);
-        expect(mockTripUserService.setConsent).toHaveBeenCalledWith("member2", normalizedConsent("cgu", ACCEPTED_AT));
+        // the consent rides in the claim update: a separate write could fail once
+        // the token is minted, leaving the seat claimed but unreachable
+        expect(mockTripUserService.claimSeat).toHaveBeenCalledWith("member2", { consent: normalizedConsent("cgu", ACCEPTED_AT) });
+        expect(mockTripUserService.setConsent).not.toHaveBeenCalled();
     });
 
     test("join without consent writes nothing and does not error (older clients)", async () => {
@@ -762,6 +765,7 @@ describe("POST /trips/:tripId/join", () => {
         });
 
         expect(res.status).toBe(200);
+        expect(mockTripUserService.claimSeat).toHaveBeenCalledWith("member2", { consent: null });
         expect(mockTripUserService.setConsent).not.toHaveBeenCalled();
     });
 
@@ -817,8 +821,10 @@ describe("POST /trips/:tripId/join", () => {
         });
 
         expect(res.status).toBe(200);
-        expect(mockTripUserService.setConsent).toHaveBeenCalledWith("member2", normalizedConsent("restrictions", ACCEPTED_AT));
-        expect(mockTripUserService.setConsent).not.toHaveBeenCalledWith("member1", expect.anything());
+        // the switch carries the consent on the claim of the new seat, in the same
+        // transaction: the seat left behind is freed and erased, never stamped
+        expect(mockTripUserService.switchSeat).toHaveBeenCalledWith("member1", "member2", { consent: normalizedConsent("restrictions", ACCEPTED_AT) });
+        expect(mockTripUserService.setConsent).not.toHaveBeenCalled();
     });
 
     test("member reclaiming own seat still gets its consent recorded (resume path)", async () => {

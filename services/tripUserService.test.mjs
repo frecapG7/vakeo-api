@@ -4,7 +4,7 @@ import TripUser from "../models/tripUserModel.mjs";
 import Trip from "../models/tripModel.mjs";
 import { applyConsent } from "../utils/consents.mjs";
 import { InvalidError } from "../utils/errors.mjs";
-import { addSeatsToTrip, buildTripUser, releaseSeat } from "./tripUserService.mjs";
+import { addSeatsToTrip, buildTripUser, claimSeat, releaseSeat, switchSeat } from "./tripUserService.mjs";
 
 
 describe("TripUser token — model & service (seat model)", () => {
@@ -155,6 +155,84 @@ describe("addSeatsToTrip — validation before any write", () => {
     test("still rejects an entry with an _id, and a missing name", async () => {
         await expect(addSeatsToTrip("trip123", [{ _id: "seat1", name: "Bob" }])).rejects.toThrow(InvalidError);
         await expect(addSeatsToTrip("trip123", [{}])).rejects.toThrow(InvalidError);
+    });
+});
+
+describe("claimSeat — the consent lands in the same update as the token", () => {
+
+    // Relative dates: the helper clamps future dates, so a fixed one would fail on a
+    // clock that precedes it.
+    const ACCEPTED_AT = new Date(Date.now() - 24 * 3600 * 1000);
+    const ACCEPTED = { version: "1", acceptedAt: ACCEPTED_AT.toISOString() };
+
+    afterEach(() => {
+        jest.restoreAllMocks();
+    });
+
+    // findOneAndUpdate returns a query: the service awaits `.select("+token")`
+    const mockClaimQuery = (resolved = null) => {
+        const select = jest.fn(async () => resolved);
+        const spy = jest.spyOn(TripUser, "findOneAndUpdate").mockReturnValueOnce({ select });
+        return spy;
+    };
+
+    test("writes the consent with the token, in one conditional update", async () => {
+        const spy = mockClaimQuery({ _id: "member2", token: "tok-bob" });
+
+        await claimSeat("member2", { consent: { restrictions: ACCEPTED } });
+
+        const [filter, update, options] = spy.mock.calls[0];
+        // conditional on a free seat, so the consent can only land on the claimer
+        expect(filter).toEqual({ _id: "member2", token: null });
+        expect(typeof update.token).toBe("string");
+        expect(update.consent.restrictions.version).toBe("1");
+        expect(update.consent.restrictions.acceptedAt).toEqual(ACCEPTED_AT);
+        expect(options).toEqual({ returnDocument: "after" });
+    });
+
+    test("without consent the update carries the token only (older clients)", async () => {
+        const spy = mockClaimQuery();
+
+        await claimSeat("member2");
+
+        expect(Object.keys(spy.mock.calls[0][1])).toEqual(["token"]);
+    });
+
+    test("a withdrawal-only payload writes no consent field", async () => {
+        const spy = mockClaimQuery();
+
+        await claimSeat("member2", {
+            consent: { restrictions: { version: "1", revokedAt: new Date(Date.now() - 60_000).toISOString() } },
+        });
+
+        expect(spy.mock.calls[0][1].consent).toBeUndefined();
+    });
+
+    test("the session passes through and never leaks into the update", async () => {
+        const spy = mockClaimQuery();
+        const session = { id: "fake-session" };
+
+        await claimSeat("member2", { session, consent: { cgu: ACCEPTED } });
+
+        expect(spy.mock.calls[0][2]).toEqual({ returnDocument: "after", session });
+    });
+
+    test("switchSeat records the consent on the seat it claims, inside the transaction", async () => {
+        const session = {
+            withTransaction: jest.fn(async (fn) => fn()),
+            endSession: jest.fn(async () => {}),
+        };
+        jest.spyOn(mongoose, "startSession").mockResolvedValueOnce(session);
+        const claimSpy = mockClaimQuery({ _id: "member2", token: "tok-bob" });
+        const releaseSpy = jest.spyOn(TripUser, "findByIdAndUpdate").mockResolvedValueOnce(null);
+
+        await switchSeat("member1", "member2", { consent: { cgu: ACCEPTED } });
+
+        expect(claimSpy.mock.calls[0][1].consent.cgu.version).toBe("1");
+        expect(claimSpy.mock.calls[0][2].session).toBe(session);
+        // the seat left behind is released, and carries nothing forward
+        expect(releaseSpy.mock.calls[0][0]).toBe("member1");
+        expect(releaseSpy.mock.calls[0][2].session).toBe(session);
     });
 });
 

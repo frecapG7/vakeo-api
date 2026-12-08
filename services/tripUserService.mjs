@@ -84,17 +84,38 @@ export const setConsent = async (tripUserId, consent) => {
 }
 
 /**
+ * The consent fields a claim writes. A seat is only claimed while it is free, and a
+ * free seat carries no consent (`releaseSeat` erases it, `addSeatsToTrip` refuses one
+ * given by someone else), so the holder's payload is the whole record.
+ * @param {object|null} consent
+ * @returns {object} fields to add to the claim update, {} when nothing is recorded
+ */
+const claimedConsentFields = (consent) => {
+    if (!consent)
+        return {};
+    const applied = applyConsent(undefined, consent);
+    // A withdrawal-only payload records nothing: keep the field absent rather than
+    // storing `{}`, so absence keeps meaning "never asked".
+    return Object.keys(applied).length > 0 ? { consent: applied } : {};
+};
+
+/**
  * Atomically claim a free seat by minting a token on it.
  * Uses a conditional update so two simultaneous claims can't both succeed.
+ *
+ * The consent rides in that same update: recorded afterwards, a failure would leave
+ * the seat claimed with a token the caller never receives — or, on a switch, strip
+ * the member of the seat they were sitting on.
  * @param {string} tripUserId
- * @param {object} [options] - mongoose options (e.g. session, for use in a transaction)
+ * @param {object} [options] - `consent` to record on the claimed seat, plus mongoose
+ *   options (e.g. session, for use in a transaction)
  * @returns {Promise<object|null>} the TripUser with token, or null if already claimed
  */
-export const claimSeat = async (tripUserId, options = {}) => {
+export const claimSeat = async (tripUserId, { consent, ...options } = {}) => {
     const newToken = crypto.randomBytes(32).toString("base64url");
     const claimed = await TripUser.findOneAndUpdate(
         { _id: tripUserId, token: null },
-        { token: newToken },
+        { token: newToken, ...claimedConsentFields(consent) },
         { returnDocument: "after", ...options }
     ).select("+token");
     return claimed;
@@ -129,14 +150,15 @@ export const releaseSeat = async (tripUserId, options = {}) => {
  * and the previous seat is left untouched.
  * @param {string} previousTripUserId - the seat to release once the new one is claimed
  * @param {string} tripUserId - the seat to claim
+ * @param {object} [options] - `consent` recorded on the claimed seat in that same transaction
  * @returns {Promise<object|null>} the newly claimed TripUser with token, or null if taken
  */
-export const switchSeat = async (previousTripUserId, tripUserId) => {
+export const switchSeat = async (previousTripUserId, tripUserId, { consent } = {}) => {
     const session = await mongoose.startSession();
     try {
         let claimed = null;
         await session.withTransaction(async () => {
-            claimed = await claimSeat(tripUserId, { session });
+            claimed = await claimSeat(tripUserId, { session, consent });
             if (claimed)
                 await releaseSeat(previousTripUserId, { session });
         });
