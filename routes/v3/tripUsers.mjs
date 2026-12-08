@@ -4,7 +4,7 @@ import TripUser from "../../models/tripUserModel.mjs";
 import { addSeatsToTrip, getTripUserById, getTripUserByToken, rotateTripUserToken } from "../../services/tripUserService.mjs";
 import { resolveEncodedTripId } from "../../services/idEncoderService.mjs";
 import { requireMembership, requireReadAccess, requireSeatOwnership } from "../../services/validationService.mjs";
-import { applyConsent } from "../../utils/consents.mjs";
+import { applyConsent, storedConsent } from "../../utils/consents.mjs";
 import { auth, optionalAuth } from "./auth.mjs";
 import { ForbiddenError, NotFoundError } from "../../utils/errors.mjs";
 
@@ -75,22 +75,24 @@ app.put("/trips/:tripId/users/:tripUserId", auth, async (req, res) => {
     if (!trip.users.some(u => u.toString() === String(req.params.tripUserId)))
         throw new ForbiddenError(`Error accessing trip user: user ${req.params.tripUserId} is no part of the trip ${trip._id}`);
 
-    const user = await getTripUserById(req.params.tripUserId);
     const { name, avatar, restrictions, consent } = req.body;
+
+    // A consent belongs to the seat holder alone: accepted from any member, it could
+    // be pre-stamped on a free seat — the next claimant's replay would then no-op on
+    // the forged record — or overwrite the acceptance date of the member sitting
+    // there (art. 7). Seat fields stay editable by members as before.
+    if (consent)
+        requireSeatOwnership(req.user, req.params.tripUserId);
+
+    const user = await getTripUserById(req.params.tripUserId);
     user.name = name;
     user.avatar = avatar;
     user.restrictions = restrictions;
     // The consent view the client read is the payload it writes back, so an
     // untouched consent is a no-op and a withdrawal just needs `revokedAt` set.
     // Seat fields and consent land in the same save.
-    if (consent) {
-        const applied = applyConsent(user.consent, consent);
-        // Nothing recorded (a withdrawal-only payload, or a scope the seat never
-        // accepted): keep the field absent rather than storing `{}`, otherwise
-        // absence stops meaning "never asked" — same guard as `setConsent` and
-        // `buildTripUser`.
-        user.consent = Object.keys(applied).length > 0 ? applied : undefined;
-    }
+    if (consent)
+        user.consent = storedConsent(applyConsent(user.consent, consent));
     const savedUser = await user.save();
     return res.status(200).json(savedUser);
 });

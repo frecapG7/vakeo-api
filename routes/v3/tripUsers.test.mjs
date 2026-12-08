@@ -301,6 +301,40 @@ describe("PUT /trips/:tripId/users/:tripUserId (consent)", () => {
         expect(seat.consent).toBeUndefined();
     });
 
+    test("a member cannot record a consent on a seat they do not hold (403)", async () => {
+        // pre-stamping a free seat would let the next claimant replay onto a forged
+        // record; overwriting a member's record would move their acceptance date
+        const res = await fetch(`${baseUrl}/trips/${encoded}/users/member2`, {
+            method: "PUT",
+            headers: { "Content-Type": "application/json", "x-user-token": "tok-alice" },
+            body: JSON.stringify({
+                name: "Bob",
+                avatar: "pic",
+                restrictions: [],
+                consent: { cgu: { version: "1", acceptedAt: ACCEPTED_ISO } },
+            }),
+        });
+
+        expect(res.status).toBe(403);
+        // refused before the seat is even loaded
+        expect(mockTripUserService.getTripUserById).not.toHaveBeenCalled();
+    });
+
+    test("another member's seat stays editable as long as no consent is sent", async () => {
+        const seat = fakeSeat({ _id: "member2", name: "Bob" });
+        mockTripUserService.getTripUserById.mockResolvedValueOnce(seat);
+
+        const res = await fetch(`${baseUrl}/trips/${encoded}/users/member2`, {
+            method: "PUT",
+            headers: { "Content-Type": "application/json", "x-user-token": "tok-alice" },
+            body: JSON.stringify({ name: "Bobby", avatar: "pic", restrictions: [] }),
+        });
+
+        expect(res.status).toBe(200);
+        expect(seat.name).toBe("Bobby");
+        expect(seat.consent).toBeUndefined();
+    });
+
     test("an unknown scope is rejected (422) and nothing is saved", async () => {
         const seat = fakeSeat();
         mockTripUserService.getTripUserById.mockResolvedValueOnce(seat);
