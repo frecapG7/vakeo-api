@@ -2,9 +2,9 @@ import { jest } from "@jest/globals";
 import mongoose from "mongoose";
 import TripUser from "../models/tripUserModel.mjs";
 import Trip from "../models/tripModel.mjs";
-import { applyConsent } from "../utils/consents.mjs";
+import { applyConsent, storedConsent } from "../utils/consents.mjs";
 import { InvalidError } from "../utils/errors.mjs";
-import { addSeatsToTrip, buildTripUser, claimSeat, releaseSeat, switchSeat } from "./tripUserService.mjs";
+import { addSeatsToTrip, buildTripUser, claimSeat, releaseSeat, rotateTripUserToken, switchSeat } from "./tripUserService.mjs";
 
 
 describe("TripUser token â€” model & service (seat model)", () => {
@@ -265,5 +265,109 @@ describe("releaseSeat â€” the freed seat carries nothing from its previous holde
         // name/avatar are the slot, not the holder: they are never unset
         expect(spy.mock.calls[0][1].$unset.name).toBeUndefined();
         expect(spy.mock.calls[0][1].$unset.avatar).toBeUndefined();
+    });
+});
+
+describe("stored consent — what mongoose writes when a consent is cleared", () => {
+    // Relative date: the helper clamps anything in the future
+    const ACCEPTED_AT = new Date(Date.now() - 24 * 3600 * 1000);
+
+    const seeded = () => TripUser.hydrate({
+        _id: new mongoose.Types.ObjectId(),
+        name: "Alice",
+        token: "tok",
+        restrictions: [],
+        consent: { cgu: { version: "1", acceptedAt: ACCEPTED_AT, revokedAt: null } },
+    });
+
+    test("an emptied consent is $unset, never persisted as an empty object", () => {
+        const seat = seeded();
+        // if a consent ever has to be cleared, the save must unset the field rather
+        // than write `{}`: absence has to keep meaning "never asked"
+        seat.consent = storedConsent({});
+        seat.name = "Alicia";
+
+        const delta = seat.$__delta()[1];
+        expect(delta.$unset).toEqual({ consent: 1 });
+        expect(delta.$set?.consent).toBeUndefined();
+    });
+
+    test("what the PUT computes for a withdrawal of a scope never accepted", () => {
+        const seat = seeded();
+        // nothing to record, and nothing to erase either: the cgu record is served
+        // back untouched, so the save writes no consent at all
+        seat.consent = storedConsent(applyConsent(seat.consent, {
+            restrictions: { version: "1", revokedAt: new Date(Date.now() - 60_000).toISOString() },
+        }));
+
+        expect(seat.consent.cgu.version).toBe("1");
+        expect(seat.$__delta()).toBeUndefined();
+    });
+
+    test("the guard is what keeps `{}` out: assigning it would be persisted", () => {
+        const seat = TripUser.hydrate({
+            _id: new mongoose.Types.ObjectId(), name: "Alice", token: "tok", restrictions: [],
+        });
+        seat.consent = {};
+
+        expect(seat.$__delta()[1].$set.consent).toEqual({});
+    });
+
+    test("a consent that is already absent is left untouched (no $unset, no $set)", () => {
+        const seat = TripUser.hydrate({
+            _id: new mongoose.Types.ObjectId(), name: "Alice", token: "tok", restrictions: [],
+        });
+        seat.consent = undefined;
+
+        // no consent, nothing assigned: the save writes no consent operation at all
+        expect(seat.$__delta()).toBeUndefined();
+    });
+});
+
+describe("rotateTripUserToken — mint a fresh token", () => {
+
+    afterEach(() => {
+        jest.restoreAllMocks();
+    });
+
+    test("returns the new token and hands only mongoose options to the driver", async () => {
+        const select = jest.fn(async () => ({ token: "fresh-token" }));
+        const spy = jest.spyOn(TripUser, "findByIdAndUpdate").mockReturnValueOnce({ select });
+
+        const token = await rotateTripUserToken("member1");
+
+        expect(token).toBe("fresh-token");
+        const [id, update, options] = spy.mock.calls[0];
+        expect(id).toBe("member1");
+        expect(typeof update.token).toBe("string");
+        expect(update.token).not.toBe("fresh-token");
+        // regression: an undefined `options` spread here threw a ReferenceError (500)
+        expect(options).toEqual({ returnDocument: "after" });
+        expect(select).toHaveBeenCalledWith("+token");
+    });
+
+    test("returns null when the seat is gone", async () => {
+        const select = jest.fn(async () => null);
+        jest.spyOn(TripUser, "findByIdAndUpdate").mockReturnValueOnce({ select });
+
+        expect(await rotateTripUserToken("member1")).toBeNull();
+    });
+});
+
+describe("switchSeat — the transaction belongs to the service", () => {
+
+    afterEach(() => {
+        jest.restoreAllMocks();
+    });
+
+    test("refuses any option other than consent instead of ignoring it silently", async () => {
+        const start = jest.spyOn(mongoose, "startSession");
+        const claim = jest.spyOn(TripUser, "findOneAndUpdate");
+
+        await expect(switchSeat("member1", "member2", { session: { id: "caller" } }))
+            .rejects.toThrow(TypeError);
+        // no half-done move, no session opened
+        expect(start).not.toHaveBeenCalled();
+        expect(claim).not.toHaveBeenCalled();
     });
 });

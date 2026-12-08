@@ -1,7 +1,7 @@
 import mongoose from "mongoose";
 import Trip from "../models/tripModel.mjs";
 import { InvalidError } from "../utils/errors.mjs";
-import { applyConsent } from "../utils/consents.mjs";
+import { applyConsent, storedConsent } from "../utils/consents.mjs";
 import TripUser from "../models/tripUserModel.mjs";
 import crypto from "node:crypto";
 
@@ -31,11 +31,6 @@ export const getTripUsersByTokens = async (tokens) => {
 }
 
 /**
- * Mint a fresh token for a TripUser, replacing the old one.
- * @param {string} tripUserId
- * @returns {Promise<string>} the new token
- */
-/**
  * Ids of the currently claimed seats (token set) among the given seat ids.
  * Lets read endpoints expose seat occupancy (`claimed` boolean) without ever
  * selecting the tokens themselves.
@@ -51,12 +46,17 @@ export const getClaimedSeatIds = async (tripUserIds) => {
     return new Set(claimed.map((u) => String(u._id)));
 }
 
+/**
+ * Mint a fresh token for a TripUser, replacing the old one.
+ * @param {string} tripUserId
+ * @returns {Promise<string|null>} the new token, null when the seat is gone
+ */
 export const rotateTripUserToken = async (tripUserId) => {
     const newToken = crypto.randomBytes(32).toString("base64url");
     const updated = await TripUser.findByIdAndUpdate(
         tripUserId,
         { token: newToken },
-        { returnDocument: "after", ...options }
+        { returnDocument: "after" }
     ).select("+token");
     return updated?.token ?? null;
 }
@@ -78,7 +78,7 @@ export const setConsent = async (tripUserId, consent) => {
     const applied = applyConsent(user.consent, consent);
     // An empty result means "nothing recorded": keep the field absent rather than
     // storing an empty object, so absence still means "never asked".
-    user.consent = Object.keys(applied).length > 0 ? applied : undefined;
+    user.consent = storedConsent(applied);
     await user.save();
     return user;
 }
@@ -93,10 +93,10 @@ export const setConsent = async (tripUserId, consent) => {
 const claimedConsentFields = (consent) => {
     if (!consent)
         return {};
-    const applied = applyConsent(undefined, consent);
     // A withdrawal-only payload records nothing: keep the field absent rather than
     // storing `{}`, so absence keeps meaning "never asked".
-    return Object.keys(applied).length > 0 ? { consent: applied } : {};
+    const stored = storedConsent(applyConsent(undefined, consent));
+    return stored ? { consent: stored } : {};
 };
 
 /**
@@ -150,10 +150,15 @@ export const releaseSeat = async (tripUserId, options = {}) => {
  * and the previous seat is left untouched.
  * @param {string} previousTripUserId - the seat to release once the new one is claimed
  * @param {string} tripUserId - the seat to claim
- * @param {object} [options] - `consent` recorded on the claimed seat in that same transaction
+ * @param {object} [options] - `consent` recorded on the claimed seat in that same
+ *   transaction; no other option is accepted, the transaction belongs to this function
  * @returns {Promise<object|null>} the newly claimed TripUser with token, or null if taken
  */
-export const switchSeat = async (previousTripUserId, tripUserId, { consent } = {}) => {
+export const switchSeat = async (previousTripUserId, tripUserId, { consent, ...options } = {}) => {
+    // The move owns its session: an incoming one would be silently ignored and the
+    // writes would land outside the caller's transaction, so refuse it instead.
+    if (Object.keys(options).length > 0)
+        throw new TypeError("Cannot switch seats: switchSeat opens its own transaction and accepts no other option");
     const session = await mongoose.startSession();
     try {
         let claimed = null;
@@ -193,8 +198,8 @@ export const buildTripUser = ({ name, avatar, consent }) => {
         name,
         avatar,
     });
-    const applied = applyConsent(undefined, consent);
-    if (Object.keys(applied).length > 0)
+    const applied = storedConsent(applyConsent(undefined, consent));
+    if (applied)
         user.consent = applied;
     return user;
 }

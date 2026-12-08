@@ -682,6 +682,31 @@ describe("POST /trips/:tripId/join", () => {
         expect(mockTripUserService.switchSeat).toHaveBeenCalledWith("member1", "newuser", { consent: null });
     });
 
+    test("public trip: a seat created by join records the consent in the same claim", async () => {
+        const encoded = encodeId("trip123");
+        const trip = { ...fakeTrip(), save: async () => {} };
+        mockTripService.getTrip.mockResolvedValueOnce(trip);
+        mockTripUserService.addSeatsToTrip.mockResolvedValueOnce([{
+            _id: "newuser", name: "Charlie", avatar: "avatar",
+        }]);
+        mockTripUserService.claimSeat.mockResolvedValueOnce({
+            _id: "newuser", name: "Charlie", avatar: "avatar", token: "tok-charlie",
+        });
+        mockTripUserService.setConsent.mockClear();
+
+        const consent = { cgu: { version: "1", ...ACCEPTED } };
+        const res = await fetch(`${baseUrl}/trips/${encoded}/join`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ name: "Charlie", consent }),
+        });
+
+        expect(res.status).toBe(200);
+        // third call site of the claim: the new seat must get the consent too
+        expect(mockTripUserService.claimSeat).toHaveBeenCalledWith("newuser", { consent: normalizedConsent("cgu", ACCEPTED_AT) });
+        expect(mockTripUserService.setConsent).not.toHaveBeenCalled();
+    });
+
     test("member calling join with no target seat: echoes current identity (200)", async () => {
         const encoded = encodeId("trip123");
         mockTripUserService.getTripUserByToken.mockResolvedValueOnce(memberUser);
