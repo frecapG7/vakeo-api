@@ -99,6 +99,20 @@ export const normalizeConsent = (incoming) => {
 };
 
 /**
+ * The value to persist for a computed consent.
+ *
+ * An empty result means "nothing to record" — a withdrawal of a scope the seat never
+ * accepted, or a payload that applied to nothing. Storing `{}` there would break the
+ * "absence means never asked" distinction, so the field is left absent instead. The
+ * guard lives here rather than at each write point (claim, `setConsent`,
+ * `buildTripUser`, PUT), where it had already been forgotten once.
+ * @param {object} applied
+ * @returns {object|undefined} what to store, undefined when there is nothing to store
+ */
+export const storedConsent = (applied) =>
+    Object.keys(applied ?? {}).length > 0 ? applied : undefined;
+
+/**
  * Applies an incoming consent payload to the consent of a seat, without mutating it.
  * The payload is fully validated before anything is applied (see normalizeConsent).
  *

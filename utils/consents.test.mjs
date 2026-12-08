@@ -1,5 +1,5 @@
 import { InvalidError } from "./errors.mjs";
-import { applyConsent, normalizeConsent } from "./consents.mjs";
+import { applyConsent, normalizeConsent, storedConsent } from "./consents.mjs";
 
 // Relative dates: the helper clamps anything in the future, so fixed dates would
 // make these tests depend on the machine clock.
@@ -214,5 +214,22 @@ describe("applyConsent â€” validation (fail-closed)", () => {
         expect(() => applyConsent(undefined, "yes")).toThrow(InvalidError);
         expect(() => applyConsent(undefined, [ACCEPTED])).toThrow(InvalidError);
         expect(() => applyConsent(undefined, { cgu: "1" })).toThrow(InvalidError);
+    });
+});
+
+describe("storedConsent — an empty result is never stored", () => {
+    test("returns the applied consent when it holds at least one record", () => {
+        const applied = applyConsent(undefined, { cgu: ACCEPTED });
+
+        expect(storedConsent(applied)).toBe(applied);
+    });
+
+    test("returns undefined for an empty result, so the field stays absent", () => {
+        // withdrawal of a scope the seat never accepted: nothing to record
+        const applied = applyConsent(undefined, { restrictions: { version: "1", revokedAt: REVOKED_AT.toISOString() } });
+
+        expect(applied).toEqual({});
+        expect(storedConsent(applied)).toBeUndefined();
+        expect(storedConsent(undefined)).toBeUndefined();
     });
 });
