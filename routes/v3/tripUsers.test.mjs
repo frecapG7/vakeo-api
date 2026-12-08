@@ -268,6 +268,39 @@ describe("PUT /trips/:tripId/users/:tripUserId (consent)", () => {
         expect(body.consent.cgu.revokedAt).toBeNull();
     });
 
+    test("a withdrawal-only consent records nothing (no empty consent object)", async () => {
+        const seat = fakeSeat();
+        mockTripUserService.getTripUserById.mockResolvedValueOnce(seat);
+
+        const revokedAt = new Date(Date.now() - 60 * 1000).toISOString();
+
+        const res = await put({
+            name: "Alice",
+            avatar: "img",
+            restrictions: [],
+            consent: { restrictions: { version: "1", revokedAt } },
+        });
+
+        expect(res.status).toBe(200);
+        const body = await res.json();
+        // withdrawing a scope the seat never accepted is a no-op: storing `{}`
+        // here would break the "absence means never asked" invariant
+        expect(body.consent).toBeUndefined();
+        expect(seat.consent).toBeUndefined();
+    });
+
+    test("an empty consent object leaves the field absent", async () => {
+        const seat = fakeSeat();
+        mockTripUserService.getTripUserById.mockResolvedValueOnce(seat);
+
+        const res = await put({ name: "Alice", avatar: "img", restrictions: [], consent: {} });
+
+        expect(res.status).toBe(200);
+        const body = await res.json();
+        expect(body.consent).toBeUndefined();
+        expect(seat.consent).toBeUndefined();
+    });
+
     test("an unknown scope is rejected (422) and nothing is saved", async () => {
         const seat = fakeSeat();
         mockTripUserService.getTripUserById.mockResolvedValueOnce(seat);

@@ -83,8 +83,14 @@ app.put("/trips/:tripId/users/:tripUserId", auth, async (req, res) => {
     // The consent view the client read is the payload it writes back, so an
     // untouched consent is a no-op and a withdrawal just needs `revokedAt` set.
     // Seat fields and consent land in the same save.
-    if (consent)
-        user.consent = applyConsent(user.consent, consent);
+    if (consent) {
+        const applied = applyConsent(user.consent, consent);
+        // Nothing recorded (a withdrawal-only payload, or a scope the seat never
+        // accepted): keep the field absent rather than storing `{}`, otherwise
+        // absence stops meaning "never asked" — same guard as `setConsent` and
+        // `buildTripUser`.
+        user.consent = Object.keys(applied).length > 0 ? applied : undefined;
+    }
     const savedUser = await user.save();
     return res.status(200).json(savedUser);
 });
