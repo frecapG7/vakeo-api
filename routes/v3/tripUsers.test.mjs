@@ -320,19 +320,22 @@ describe("PUT /trips/:tripId/users/:tripUserId (consent)", () => {
         expect(mockTripUserService.getTripUserById).not.toHaveBeenCalled();
     });
 
-    test("another member's seat stays editable as long as no consent is sent", async () => {
+    test("a member cannot write on another seat, consent or not (403)", async () => {
+        // restrictions are art. 9 data too: a member must not be able to fill a seat
+        // nobody holds, nor edit the seat of someone else
         const seat = fakeSeat({ _id: "member2", name: "Bob" });
         mockTripUserService.getTripUserById.mockResolvedValueOnce(seat);
 
         const res = await fetch(`${baseUrl}/trips/${encoded}/users/member2`, {
             method: "PUT",
             headers: { "Content-Type": "application/json", "x-user-token": "tok-alice" },
-            body: JSON.stringify({ name: "Bobby", avatar: "pic", restrictions: [] }),
+            body: JSON.stringify({ name: "Bobby", avatar: "pic", restrictions: ["halal"] }),
         });
 
-        expect(res.status).toBe(200);
-        expect(seat.name).toBe("Bobby");
-        expect(seat.consent).toBeUndefined();
+        expect(res.status).toBe(403);
+        expect(seat.name).toBe("Bob");
+        expect(seat.restrictions).toEqual([]);
+        expect(seat.save).not.toHaveBeenCalled();
     });
 
     test("an unknown scope is rejected (422) and nothing is saved", async () => {

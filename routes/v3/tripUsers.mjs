@@ -62,7 +62,7 @@ app.post("/trips/:tripId/users/bulk", auth, async (req, res) => {
 });
 
 /**
- * PUT /trips/:tripId/users/:tripUserId — update a single trip user (member only).
+ * PUT /trips/:tripId/users/:tripUserId — update a single trip user (seat owner only).
  * @body {object} - { name, avatar, restrictions, consent? } — the settings screen
  *   sends the whole seat back, so `consent` carries both the acceptance of the
  *   restrictions scope and its withdrawal (`revokedAt` filled).
@@ -72,17 +72,14 @@ app.put("/trips/:tripId/users/:tripUserId", auth, async (req, res) => {
     const trip = await getTrip(rawId);
     requireMembership(trip, req.user);
 
-    if (!trip.users.some(u => u.toString() === String(req.params.tripUserId)))
-        throw new ForbiddenError(`Error accessing trip user: user ${req.params.tripUserId} is no part of the trip ${trip._id}`);
+    // Only the holder writes on their seat. Anyone else could pre-stamp a consent on
+    // a free seat — the next claimant's replay would then no-op on the forged record
+    // — overwrite the acceptance date of the member sitting there (art. 7), or fill
+    // a seat nobody holds with art. 9 data. The settings screen only ever edits the
+    // caller's own seat, so nothing legitimate is lost.
+    requireSeatOwnership(req.user, req.params.tripUserId);
 
     const { name, avatar, restrictions, consent } = req.body;
-
-    // A consent belongs to the seat holder alone: accepted from any member, it could
-    // be pre-stamped on a free seat — the next claimant's replay would then no-op on
-    // the forged record — or overwrite the acceptance date of the member sitting
-    // there (art. 7). Seat fields stay editable by members as before.
-    if (consent)
-        requireSeatOwnership(req.user, req.params.tripUserId);
 
     const user = await getTripUserById(req.params.tripUserId);
     user.name = name;
