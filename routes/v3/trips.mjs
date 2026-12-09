@@ -7,10 +7,11 @@ import {
     dashboard,
     batchHydrate,
 } from "../../services/tripService.mjs";
-import { createTripUsers, claimSeat, releaseSeat, addSeatsToTrip, switchSeat, getClaimedSeatIds } from "../../services/tripUserService.mjs";
+import { createTripUsers, claimSeat, releaseSeat, addSeatsToTrip, switchSeat, getClaimedSeatIds, setConsent } from "../../services/tripUserService.mjs";
 import { generateJoinToken, verifyJoinToken } from "../../services/joinTokenService.mjs";
 import { resolveEncodedTripId } from "../../services/idEncoderService.mjs";
 import { requireMembership, requireReadAccess } from "../../services/validationService.mjs";
+import { normalizeConsent } from "../../utils/consents.mjs";
 import { auth, optionalAuth } from "./auth.mjs";
 import { InvalidError, ForbiddenError } from "../../utils/errors.mjs";
 
@@ -48,15 +49,30 @@ app.post("/batch", async (req, res) => {
  * Creates seats (TripUsers without tokens), auto-claims the first seat
  * for the creator, and returns the trip + encodedId + creator credentials.
  * @body {object} - trip data with a `users` array (1-20 users)
+ * @body {object} [consent] - global consent accepted at first launch; recorded on
+ *   the creator's seat (the first one), in the same write that creates it
  * @returns {object} - created trip with encodedId, seats, and creator credentials
  */
 app.post("/", async (req, res) => {
-    const { users } = req.body ?? {};
+    const { users, consent: rawConsent, ...tripPayload } = req.body ?? {};
     if (!Array.isArray(users) || users.length === 0 || users.length > 20)
         throw new InvalidError("Cannot create trip: a trip must have between 1 and 20 users");
 
-    const tripUsers = await createTripUsers(users);
-    const trip = await createTrip({ ...req.body, users: tripUsers });
+    // A seat entry cannot carry its own consent: the acceptance belongs to whoever
+    // holds the seat. Accepted here, a creator could pre-stamp a forged record on a
+    // seat someone else will claim, and that holder's replay would then no-op on it.
+    if (users.some((user) => user?.consent))
+        throw new InvalidError("Cannot create trip: `consent` goes on the request body and is recorded on the creator's seat, not on a seat entry");
+
+    // Validated before the first write: a rejected payload must not leave seats behind
+    const consent = normalizeConsent(rawConsent);
+
+    // The acceptance belongs to the creator's seat: it rides on the creation write,
+    // so no seat ever exists without the consent its holder just accepted.
+    const seatsToCreate = consent ? [{ ...users[0], consent }, ...users.slice(1)] : users;
+
+    const tripUsers = await createTripUsers(seatsToCreate);
+    const trip = await createTrip({ ...tripPayload, users: tripUsers });
     await trip.populate("users");
 
     // Auto-claim the first seat for the creator
@@ -162,24 +178,43 @@ app.post("/:tripId/share", auth, async (req, res) => {
  * @body {string} [tripUserId] - id of an existing free seat to claim
  * @body {string} [name] - for public trips: create a new seat with this name
  * @body {string} [avatar] - optional avatar for a new seat
+ * @body {object} [consent] - global consent; recorded on the seat the caller ends up
+ *   holding. The client resends it on every join, so replaying it is a no-op.
  * @returns {object} - { user, token } or { anonymous: true }
  */
 app.post("/:tripId/join", optionalAuth, async (req, res) => {
     const rawId = resolveEncodedTripId(req.params.tripId);
     const trip = await getTrip(rawId);
-    const { joinToken = "", tripUserId, name, avatar } = req.body ?? {};
+    const { joinToken = "", tripUserId, name, avatar, consent: rawConsent } = req.body ?? {};
+
+    // Validated before the first write: claimSeat and switchSeat already mutate, and
+    // throwing afterwards would strand a freshly claimed seat (nobody ever gets its
+    // token) or, on a switch, leave the caller without the seat they just left.
+    const consent = normalizeConsent(rawConsent);
 
     // An authenticated caller already holding a seat of this trip switches seats
     const previousSeatId = req.user && trip.users.some((u) => u.toString() === String(req.user._id))
         ? String(req.user._id)
         : null;
 
-    // Claiming the seat already held: nothing to switch, echo the current identity
-    if (previousSeatId && String(tripUserId) === previousSeatId)
+    // Claim or switch, with the consent in the same write: recording it afterwards
+    // would leave the target seat claimed with a token the caller never gets, or a
+    // switcher without the seat they just left. Never on the seat being left — it
+    // goes back to the pool and must not carry someone else's consent record.
+    const claimOrSwitch = (seatId) => previousSeatId
+        ? switchSeat(previousSeatId, seatId, { consent })
+        : claimSeat(seatId, { consent });
+
+    // Claiming the seat already held: no identity write, so the consent is recorded
+    // on its own (idempotent read-modify-write, see utils/consents.mjs)
+    if (previousSeatId && String(tripUserId) === previousSeatId) {
+        if (consent)
+            await setConsent(previousSeatId, consent);
         return res.status(200).json({
             user: { _id: req.user._id, name: req.user.name, avatar: req.user.avatar },
             token: req.user.token,
         });
+    }
 
     if (trip.isPrivate) {
         // An authenticated member has already proven access; anyone else needs a join token
@@ -195,9 +230,7 @@ app.post("/:tripId/join", optionalAuth, async (req, res) => {
         if (!trip.users.some((u) => u.toString() === String(tripUserId)))
             throw new ForbiddenError("This seat is not part of this trip");
 
-        const claimed = previousSeatId
-            ? await switchSeat(previousSeatId, tripUserId)
-            : await claimSeat(tripUserId);
+        const claimed = await claimOrSwitch(tripUserId);
         if (!claimed)
             throw new ForbiddenError("This seat is already taken");
 
@@ -213,9 +246,7 @@ app.post("/:tripId/join", optionalAuth, async (req, res) => {
         if (!trip.users.some((u) => u.toString() === String(tripUserId)))
             throw new ForbiddenError("This seat is not part of this trip");
 
-        const claimed = previousSeatId
-            ? await switchSeat(previousSeatId, tripUserId)
-            : await claimSeat(tripUserId);
+        const claimed = await claimOrSwitch(tripUserId);
         if (!claimed)
             throw new ForbiddenError("This seat is already taken");
 
@@ -233,9 +264,7 @@ app.post("/:tripId/join", optionalAuth, async (req, res) => {
         const [newUser] = await addSeatsToTrip(rawId, [{ name, avatar }]);
 
         // Mint token on the new seat (releasing the previous one if this is a switch)
-        const claimed = previousSeatId
-            ? await switchSeat(previousSeatId, newUser._id)
-            : await claimSeat(newUser._id);
+        const claimed = await claimOrSwitch(newUser._id);
 
         return res.status(200).json({
             user: { _id: claimed._id, name: claimed.name, avatar: claimed.avatar },
@@ -256,8 +285,10 @@ app.post("/:tripId/join", optionalAuth, async (req, res) => {
 
 /**
  * POST /:tripId/leave — release the caller's seat (auth required).
- * Clears the token on the TripUser. The seat becomes free for someone else.
- * Content stays linked to the TripUser ObjectId.
+ * The seat becomes free for someone else: `releaseSeat` clears the token *and*
+ * the art. 9 data of the holder (restrictions + their consent), so the next
+ * claimant never inherits preferences or a consent they did not give.
+ * Content (messages, votes…) stays linked to the TripUser ObjectId.
  */
 app.post("/:tripId/leave", auth, async (req, res) => {
     const rawId = resolveEncodedTripId(req.params.tripId);

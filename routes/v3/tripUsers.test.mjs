@@ -145,3 +145,246 @@ describe("POST /trips/:tripId/users/:tripUserId/rotate-token (seat owner only)",
         expect(mockTripUserService.rotateTripUserToken).not.toHaveBeenCalled();
     });
 });
+
+describe("PUT /trips/:tripId/users/:tripUserId (consent)", () => {
+    const encoded = encodeId("trip123");
+
+    // Relative date: the server clamps any consent date in the future
+    const ACCEPTED_AT = new Date(Date.now() - 24 * 3600 * 1000);
+    const ACCEPTED_ISO = ACCEPTED_AT.toISOString();
+
+    // Plain object on purpose: the route returns the saved seat as is, and the
+    // `consent` view is derived by the model serialization (covered by
+    // services/tripUserService.test.mjs), not here.
+    const fakeSeat = (overrides = {}) => ({
+        _id: "member1",
+        name: "Alice",
+        avatar: "img",
+        restrictions: [],
+        save: jest.fn(async function () { return this; }),
+        ...overrides,
+    });
+
+    const put = (body) => fetch(`${baseUrl}/trips/${encoded}/users/member1`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json", "x-user-token": "tok-alice" },
+        body: JSON.stringify(body),
+    });
+
+    beforeEach(() => {
+        jest.clearAllMocks();
+        mockTripService.getTrip.mockResolvedValue(fakeTrip());
+        mockTripUserService.getTripUserByToken.mockResolvedValue(memberUser);
+    });
+
+    test("records the restrictions consent sent by the settings screen", async () => {
+        const seat = fakeSeat();
+        mockTripUserService.getTripUserById.mockResolvedValueOnce(seat);
+
+        const consent = { restrictions: { version: "1", acceptedAt: ACCEPTED_ISO } };
+        const res = await put({ name: "Alice", avatar: "img", restrictions: ["halal"], consent });
+
+        expect(res.status).toBe(200);
+        const body = await res.json();
+        expect(body.restrictions).toEqual(["halal"]);
+        expect(body.consent.restrictions.version).toBe("1");
+        expect(body.consent.restrictions.acceptedAt).toBe(ACCEPTED_ISO);
+        expect(body.consent.restrictions.revokedAt).toBeNull();
+        expect(seat.save).toHaveBeenCalled();
+    });
+
+    test("withdrawal empties the restrictions and dates the removal", async () => {
+        const seat = fakeSeat({
+            restrictions: ["halal"],
+            consent: {
+                restrictions: {
+                    version: "1",
+                    acceptedAt: ACCEPTED_AT,
+                    revokedAt: null,
+                },
+            },
+        });
+        mockTripUserService.getTripUserById.mockResolvedValueOnce(seat);
+
+        // relative date: the server clamps anything in the future
+        const revokedAt = new Date(Date.now() - 60 * 1000).toISOString();
+
+        const res = await put({
+            name: "Alice",
+            avatar: "img",
+            restrictions: [],
+            consent: { restrictions: { version: "1", revokedAt } },
+        });
+
+        expect(res.status).toBe(200);
+        const body = await res.json();
+        expect(body.restrictions).toEqual([]);
+        expect(new Date(body.consent.restrictions.revokedAt).toISOString()).toBe(revokedAt);
+        // the acceptance date is the proof and must not move
+        expect(new Date(body.consent.restrictions.acceptedAt).toISOString()).toBe(ACCEPTED_ISO);
+    });
+
+    test("resending the same consent does not move the acceptance date (client round-trip)", async () => {
+        const seat = fakeSeat({
+            consent: {
+                restrictions: {
+                    version: "1",
+                    acceptedAt: ACCEPTED_AT,
+                    revokedAt: null,
+                },
+            },
+        });
+        mockTripUserService.getTripUserById.mockResolvedValueOnce(seat);
+
+        const res = await put({
+            name: "Alice",
+            avatar: "img",
+            restrictions: ["halal"],
+            consent: { restrictions: { version: "1", acceptedAt: ACCEPTED_ISO, revokedAt: null } },
+        });
+
+        expect(res.status).toBe(200);
+        const body = await res.json();
+        expect(new Date(body.consent.restrictions.acceptedAt).toISOString()).toBe(ACCEPTED_ISO);
+    });
+
+    test("without consent in the body the consent is left untouched (older clients)", async () => {
+        const seat = fakeSeat({
+            consent: {
+                cgu: {
+                    version: "1",
+                    acceptedAt: ACCEPTED_AT,
+                    revokedAt: null,
+                },
+            },
+        });
+        mockTripUserService.getTripUserById.mockResolvedValueOnce(seat);
+
+        const res = await put({ name: "Alice", avatar: "img", restrictions: ["halal"] });
+
+        expect(res.status).toBe(200);
+        const body = await res.json();
+        expect(body.consent.cgu.version).toBe("1");
+        expect(body.consent.cgu.revokedAt).toBeNull();
+    });
+
+    test("a withdrawal-only consent records nothing (no empty consent object)", async () => {
+        const seat = fakeSeat();
+        mockTripUserService.getTripUserById.mockResolvedValueOnce(seat);
+
+        const revokedAt = new Date(Date.now() - 60 * 1000).toISOString();
+
+        const res = await put({
+            name: "Alice",
+            avatar: "img",
+            restrictions: [],
+            consent: { restrictions: { version: "1", revokedAt } },
+        });
+
+        expect(res.status).toBe(200);
+        const body = await res.json();
+        // withdrawing a scope the seat never accepted is a no-op: storing `{}`
+        // here would break the "absence means never asked" invariant
+        expect(body.consent).toBeUndefined();
+        expect(seat.consent).toBeUndefined();
+    });
+
+    test("an empty consent object leaves the field absent", async () => {
+        const seat = fakeSeat();
+        mockTripUserService.getTripUserById.mockResolvedValueOnce(seat);
+
+        const res = await put({ name: "Alice", avatar: "img", restrictions: [], consent: {} });
+
+        expect(res.status).toBe(200);
+        const body = await res.json();
+        expect(body.consent).toBeUndefined();
+        expect(seat.consent).toBeUndefined();
+    });
+
+    test("a member cannot record a consent on a seat they do not hold (403)", async () => {
+        // pre-stamping a free seat would let the next claimant replay onto a forged
+        // record; overwriting a member's record would move their acceptance date
+        const res = await fetch(`${baseUrl}/trips/${encoded}/users/member2`, {
+            method: "PUT",
+            headers: { "Content-Type": "application/json", "x-user-token": "tok-alice" },
+            body: JSON.stringify({
+                name: "Bob",
+                avatar: "pic",
+                restrictions: [],
+                consent: { cgu: { version: "1", acceptedAt: ACCEPTED_ISO } },
+            }),
+        });
+
+        expect(res.status).toBe(403);
+        // refused before the seat is even loaded
+        expect(mockTripUserService.getTripUserById).not.toHaveBeenCalled();
+    });
+
+    test("a member cannot write on another seat, consent or not (403)", async () => {
+        // restrictions are art. 9 data too: a member must not be able to fill a seat
+        // nobody holds, nor edit the seat of someone else
+        const seat = fakeSeat({ _id: "member2", name: "Bob" });
+        mockTripUserService.getTripUserById.mockResolvedValueOnce(seat);
+
+        const res = await fetch(`${baseUrl}/trips/${encoded}/users/member2`, {
+            method: "PUT",
+            headers: { "Content-Type": "application/json", "x-user-token": "tok-alice" },
+            body: JSON.stringify({ name: "Bobby", avatar: "pic", restrictions: ["halal"] }),
+        });
+
+        expect(res.status).toBe(403);
+        expect(seat.name).toBe("Bob");
+        expect(seat.restrictions).toEqual([]);
+        expect(seat.save).not.toHaveBeenCalled();
+    });
+
+    test("a future acceptance date is clamped on this path too", async () => {
+        const seat = fakeSeat();
+        mockTripUserService.getTripUserById.mockResolvedValueOnce(seat);
+
+        // a hostile or wrong device clock must not date the acceptance in the future
+        const before = Date.now();
+        const res = await put({
+            name: "Alice",
+            avatar: "img",
+            restrictions: ["halal"],
+            consent: { restrictions: { version: "1", acceptedAt: new Date(before + 48 * 3600 * 1000).toISOString() } },
+        });
+
+        expect(res.status).toBe(200);
+        const body = await res.json();
+        expect(new Date(body.consent.restrictions.acceptedAt).getTime()).toBeGreaterThanOrEqual(before);
+        expect(new Date(body.consent.restrictions.acceptedAt).getTime()).toBeLessThanOrEqual(Date.now());
+    });
+
+    test("a numeric version is rejected (422) even though mongoose would cast it", async () => {
+        const seat = fakeSeat();
+        mockTripUserService.getTripUserById.mockResolvedValueOnce(seat);
+
+        const res = await put({
+            name: "Alice",
+            avatar: "img",
+            restrictions: [],
+            consent: { cgu: { version: 1, acceptedAt: ACCEPTED_ISO } },
+        });
+
+        expect(res.status).toBe(422);
+        expect(seat.consent).toBeUndefined();
+        expect(seat.save).not.toHaveBeenCalled();
+    });
+
+    test("an unknown scope is rejected (422) and nothing is saved", async () => {
+        const seat = fakeSeat();
+        mockTripUserService.getTripUserById.mockResolvedValueOnce(seat);
+
+        const res = await put({
+            name: "Alice",
+            avatar: "img",
+            restrictions: [],
+            consent: { cgv: { version: "1", acceptedAt: ACCEPTED_ISO } },
+        });
+
+        expect(res.status).toBe(422);
+        expect(seat.save).not.toHaveBeenCalled();
+    });
+});

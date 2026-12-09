@@ -4,6 +4,7 @@ import TripUser from "../../models/tripUserModel.mjs";
 import { addSeatsToTrip, getTripUserById, getTripUserByToken, rotateTripUserToken } from "../../services/tripUserService.mjs";
 import { resolveEncodedTripId } from "../../services/idEncoderService.mjs";
 import { requireMembership, requireReadAccess, requireSeatOwnership } from "../../services/validationService.mjs";
+import { applyConsent, storedConsent } from "../../utils/consents.mjs";
 import { auth, optionalAuth } from "./auth.mjs";
 import { ForbiddenError, NotFoundError } from "../../utils/errors.mjs";
 
@@ -61,21 +62,36 @@ app.post("/trips/:tripId/users/bulk", auth, async (req, res) => {
 });
 
 /**
- * PUT /trips/:tripId/users/:tripUserId — update a single trip user (member only).
+ * PUT /trips/:tripId/users/:tripUserId — update a single trip user (seat owner only).
+ * @body {object} - { name, avatar, restrictions, consent? } — the settings screen
+ *   sends the whole seat back, so `consent` carries both the acceptance of the
+ *   restrictions scope and its withdrawal (`revokedAt` filled).
  */
 app.put("/trips/:tripId/users/:tripUserId", auth, async (req, res) => {
     const rawId = resolveEncodedTripId(req.params.tripId);
     const trip = await getTrip(rawId);
     requireMembership(trip, req.user);
 
-    if (!trip.users.some(u => u.toString() === String(req.params.tripUserId)))
-        throw new ForbiddenError(`Error accessing trip user: user ${req.params.tripUserId} is no part of the trip ${trip._id}`);
+    // Only the holder writes on their seat. Anyone else could pre-stamp a consent on
+    // a free seat — the next claimant's replay would then no-op on the forged record
+    // — overwrite the acceptance date of the member sitting there (art. 7), or fill
+    // a seat nobody holds with art. 9 data. The settings screen only ever edits the
+    // caller's own seat, so nothing legitimate is lost.
+    requireSeatOwnership(req.user, req.params.tripUserId);
+
+    const { name, avatar, restrictions, consent } = req.body;
 
     const user = await getTripUserById(req.params.tripUserId);
-    const { name, avatar, restrictions } = req.body;
     user.name = name;
     user.avatar = avatar;
     user.restrictions = restrictions;
+    // The consent view the client read is the payload it writes back, so an
+    // untouched consent is a no-op and a withdrawal just needs `revokedAt` set.
+    // Seat fields and consent land in the same save. `applyConsent` normalizes and
+    // validates the payload itself (date clamp, string version, known scope), so an
+    // invalid one rejects in 422 here too, before the save.
+    if (consent)
+        user.consent = storedConsent(applyConsent(user.consent, consent));
     const savedUser = await user.save();
     return res.status(200).json(savedUser);
 });
