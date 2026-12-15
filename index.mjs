@@ -1,4 +1,5 @@
 import express from "express";
+import mongoose from "mongoose";
 import passport from "./config/passportConfig.mjs";
 import routes from "./routes/index.mjs";
 import cors from "cors";
@@ -31,8 +32,20 @@ if(config.environment !== 'development'){
   app.use(morgan("dev"));
 }
 
+// /health — hors auth, pour que Traefik puisse sonder l'upstream sans x-api-key.
+// 503 tant que Mongo n'est pas connecté : un 200 sur une app incapable de servir
+// ne vaudrait pas mieux que le 502 qu'on cherche à ne plus subir silencieusement.
+app.get("/health", (req, res) => {
+  const ready = mongoose.connection.readyState === 1;
+  res.status(ready ? 200 : 503).json({ status: ready ? "ok" : "degraded" });
+});
+
+// Surface publique unique : /v3/… (routes/index.mjs monte la v3). L'ancienne forme
+// /api/v3/… n'est PAS servie ici : c'est une adresse héritée, donc un problème de
+// routage, et elle est réécrite par Traefik (`stripPrefix=/api` sur le routeur de
+// compatibilité qui sert encore la build 3.1.1 et l'environnement d'integ).
 app.use(
-  "/api",
+  "/",
   passport.authenticate("headerapikey", {
     session: false,
   }),
