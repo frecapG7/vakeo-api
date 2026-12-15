@@ -1,4 +1,5 @@
 import express from "express";
+import mongoose from "mongoose";
 import passport from "./config/passportConfig.mjs";
 import routes from "./routes/index.mjs";
 import cors from "cors";
@@ -31,8 +32,20 @@ if(config.environment !== 'development'){
   app.use(morgan("dev"));
 }
 
+// /health — hors auth, pour que Traefik puisse sonder l'upstream sans x-api-key.
+// 503 tant que Mongo n'est pas connecté : un 200 sur une app incapable de servir
+// ne vaudrait pas mieux que le 502 qu'on cherche à ne plus subir silencieusement.
+app.get("/health", (req, res) => {
+  const ready = mongoose.connection.readyState === 1;
+  res.status(ready ? 200 : 503).json({ status: ready ? "ok" : "degraded" });
+});
+
+// Montage double pendant la bascule d'URL (2026-12-15) : la prod passe sur
+// https://api.allinapp.fr/v3, mais /api/v3/… reste servi pour l'environnement
+// d'integ et pour la build 3.1.1 déjà installée (sa baseURL est inlinée au bundle).
+// Retirer "/api" de ce tableau une fois la flotte à jour.
 app.use(
-  "/api",
+  ["/api", "/"],
   passport.authenticate("headerapikey", {
     session: false,
   }),
