@@ -40,12 +40,12 @@ app.get("/health", (req, res) => {
   res.status(ready ? 200 : 503).json({ status: ready ? "ok" : "degraded" });
 });
 
-// Montage double pendant la bascule d'URL (2026-12-15) : la prod passe sur
-// https://api.allinapp.fr/v3, mais /api/v3/… reste servi pour l'environnement
-// d'integ et pour la build 3.1.1 déjà installée (sa baseURL est inlinée au bundle).
-// Retirer "/api" de ce tableau une fois la flotte à jour.
+// Surface publique unique : /v3/… (routes/index.mjs monte la v3). L'ancienne forme
+// /api/v3/… n'est PAS servie ici : c'est une adresse héritée, donc un problème de
+// routage, et elle est réécrite par Traefik (`stripPrefix=/api` sur le routeur de
+// compatibilité qui sert encore la build 3.1.1 et l'environnement d'integ).
 app.use(
-  ["/api", "/"],
+  "/",
   passport.authenticate("headerapikey", {
     session: false,
   }),

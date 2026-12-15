@@ -1,6 +1,6 @@
 # AGENTS.md — vakeo-api
 
-API Express (ESM, "type": "module") pour l'app de planification de voyages Vakeo. MongoDB via mongoose. Une seule version de routes : v3 (`routes/v3/*.mjs`), montée sous `/v3` — publique sur `https://api.allinapp.fr/v3`, et encore sous `/api/v3` le temps de la bascule (montage double dans `index.mjs`, cf. `docs/v3-notes.md`). `GET /health` (sans auth, 503 si Mongo est down) sert de sonde à Traefik. Les routes v1 (`routes/*.mjs`) ont été supprimées.
+API Express (ESM, "type": "module") pour l'app de planification de voyages Vakeo. MongoDB via mongoose. Une seule version de routes : v3 (`routes/v3/*.mjs`), montée à la racine — surface publique `https://api.allinapp.fr/v3`. L'ancienne forme `/api/v3/…` n'est plus servie par l'app : elle est réécrite par Traefik (`stripPrefix`) pour la build 3.1.1 et integ, le temps de la bascule (cf. `docs/v3-notes.md`). `GET /health` (sans auth, 503 si Mongo est down) sert de sonde à Traefik. Les routes v1 (`routes/*.mjs`) ont été supprimées.
 
 ## Lire en premier
 
