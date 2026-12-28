@@ -16,7 +16,7 @@ jest.unstable_mockModule("link-preview-js", () => ({
 const mockLookup = jest.fn();
 jest.unstable_mockModule("node:dns", () => ({ default: { lookup: mockLookup } }));
 
-const { getPreview, getProviderFallback, isPrivateAddress, isSameSiteRedirect } = await import("./linkPreviewService.mjs");
+const { getPreview, isPrivateAddress, isSameSiteRedirect } = await import("./linkPreviewService.mjs");
 const { InvalidError, ForbiddenError } = await import("../utils/errors.mjs");
 
 const publicLookup = (hostname, options, cb) => cb(null, [{ address: "93.184.216.34", family: 4 }]);
@@ -137,20 +137,6 @@ describe("isSameSiteRedirect — redirect policy", () => {
     });
 });
 
-describe("getProviderFallback", () => {
-    test.each([
-        ["https://www.booking.com/hotel/fr/le-cosy", "booking"],
-        ["https://www.airbnb.fr/rooms/123", "airbnb"],
-        ["https://www.tricount.com/", "tricount"],
-        ["https://www.easyjet.com/", "easyjet"],
-        ["https://www.booking.com./", "booking"],
-        ["https://booking.com.evil.example/", null],
-        ["https://example.com/", null],
-    ])("%s → %s", (url, expected) => {
-        expect(getProviderFallback(url)?.id ?? null).toBe(expected);
-    });
-});
-
 describe("getPreview", () => {
     test("returns the preview and pins DNS without replacing the hostname", async () => {
         mockPreviewResponse(fullPreview());
@@ -166,7 +152,6 @@ describe("getPreview", () => {
                 image: "https://img.example.com/a.jpg",
                 icon: "https://img.example.com/favicon.ico",
                 fallback: false,
-                provider: null,
                 fallbackReason: null,
                 siteUrl: "https://example.com/",
                 metadataUrl: "https://example.com/page",
@@ -194,7 +179,6 @@ describe("getPreview", () => {
 
         expect(result.data.title).toBe("Hôtel Le Cosy — Booking.com");
         expect(result.data.fallback).toBe(false);
-        expect(result.data.provider).toBe("booking");
         expect(result.data.fallbackReason).toBeNull();
         expect(result.data.metadataUrl).toBe("https://www.booking.com/hotel/fr/le-cosy");
         expect(mockFetch).toHaveBeenCalledTimes(2);
@@ -225,7 +209,6 @@ describe("getPreview", () => {
                 image: "https://img.example.com/booking-home.jpg",
                 icon: "https://img.example.com/booking-home.ico",
                 fallback: true,
-                provider: "booking",
                 fallbackReason: "fetch_error",
                 siteUrl: "https://www.booking.com/",
                 metadataUrl: "https://www.booking.com/",
@@ -235,7 +218,7 @@ describe("getPreview", () => {
         expect(mockFetch.mock.calls[2][0]).toBe("https://www.booking.com/");
     });
 
-    test("degrades to the provider filler when the deep link and home fail", async () => {
+    test("degrades to the generic domain filler when the deep link and home fail", async () => {
         mockPreviewResponse(fullPreview({ title: "Attention Required! | Cloudflare" }));
         mockPreviewResponse(fullPreview({ title: "Sorry, you have been blocked" }));
         mockFetch.mockRejectedValueOnce(new Error("Home down"));
@@ -244,12 +227,11 @@ describe("getPreview", () => {
 
         expect(result.data).toEqual({
             url: "https://www.booking.com/hotel/fr/le-cosy",
-            title: "Booking.com",
-            description: "Voir ce séjour sur Booking.com.",
+            title: "booking.com",
+            description: null,
             image: null,
             icon: null,
             fallback: true,
-            provider: "booking",
             fallbackReason: "bot_blocked",
             siteUrl: "https://www.booking.com/",
             metadataUrl: null,
@@ -257,7 +239,7 @@ describe("getPreview", () => {
         expect(mockFetch).toHaveBeenCalledTimes(3);
     });
 
-    test("keeps a generic domain fallback for unknown providers", async () => {
+    test("keeps the same generic domain fallback for any domain", async () => {
         mockPreviewResponse(fullPreview({ title: "Attention Required! | Cloudflare" }));
         mockPreviewResponse(fullPreview({ title: "Sorry, you have been blocked" }));
 
@@ -270,7 +252,6 @@ describe("getPreview", () => {
             image: null,
             icon: null,
             fallback: true,
-            provider: null,
             fallbackReason: "bot_blocked",
             siteUrl: "https://www.example.com/",
             metadataUrl: null,
@@ -286,12 +267,11 @@ describe("getPreview", () => {
 
         expect(result.data).toEqual({
             url: "https://www.tricount.com/",
-            title: "Tricount",
-            description: "Voir ce partage de dépenses sur Tricount.",
+            title: "tricount.com",
+            description: null,
             image: null,
             icon: null,
             fallback: true,
-            provider: "tricount",
             fallbackReason: "fetch_error",
             siteUrl: "https://www.tricount.com/",
             metadataUrl: null,

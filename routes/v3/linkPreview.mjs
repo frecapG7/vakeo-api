@@ -18,9 +18,9 @@ const previewLimiter = rateLimit({
  * No trip scope: open to any caller behind the API key, under a tight
  * per-IP limit. SSRF-guarded by the service (private ranges → 403),
  * malformed URLs → 422, bot-blocked sites (booking.com & co) → retry
- * ladder, then a best-effort home preview and provider/domain fallback card.
+ * ladder, then a best-effort home preview and generic domain fallback card.
  * @body {string} url - https URL to preview
- * @returns {object} - { success, data: { url, title, description, image, icon, fallback, provider, fallbackReason, siteUrl, metadataUrl } }
+ * @returns {object} - { success, data: { url, title, description, image, icon, fallback, fallbackReason, siteUrl, metadataUrl } }
  * data.url is always the submitted URL; metadataUrl is the parsed page (null for a filler).
  */
 app.post("/link-preview", previewLimiter, async (req, res) => {

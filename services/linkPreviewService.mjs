@@ -80,44 +80,7 @@ const validateUrl = (rawUrl) => {
     return parsed.toString();
 };
 
-const PROVIDER_FALLBACKS = [
-    {
-        id: "booking",
-        domains: ["booking.com"],
-        title: "Booking.com",
-        description: "Voir ce séjour sur Booking.com.",
-    },
-    {
-        id: "airbnb",
-        domains: ["airbnb.com", "airbnb.fr"],
-        title: "Airbnb",
-        description: "Voir ce logement sur Airbnb.",
-    },
-    {
-        id: "tricount",
-        domains: ["tricount.com"],
-        title: "Tricount",
-        description: "Voir ce partage de dépenses sur Tricount.",
-    },
-    {
-        id: "easyjet",
-        domains: ["easyjet.com", "easyjet.fr", "easyjet.co.uk"],
-        title: "easyJet",
-        description: "Voir ce vol sur easyJet.",
-    },
-];
-
-export const getProviderFallback = (rawUrl) => {
-    const hostname = new URL(rawUrl).hostname.toLowerCase().replace(/\.$/, "");
-    return PROVIDER_FALLBACKS.find((provider) =>
-        provider.domains.some((domain) =>
-            hostname === domain || hostname.endsWith(`.${domain}`)
-        )
-    ) ?? null;
-};
-
 const attemptPreview = async (url, headers) => {
-    const provider = getProviderFallback(url);
     const preview = await fetchPage(url, headers);
     return {
         success: true,
@@ -128,7 +91,6 @@ const attemptPreview = async (url, headers) => {
             image: preview?.images?.[0] ?? null,
             icon: preview?.favicons?.[0] ?? null,
             fallback: false,
-            provider: provider?.id ?? null,
             fallbackReason: null,
             siteUrl: `${new URL(url).origin}/`,
             metadataUrl: preview.url,
@@ -173,7 +135,7 @@ const tryProfiles = async (url, profiles) => {
  * - Tries each browser profile until one gets real content.
  * - Keeps the submitted URL in data.url and the parsed page in metadataUrl.
  * - Tries the site home once when the deep link fails, then degrades to a
- *   provider or domain fallback card when all attempts fail.
+ *   generic domain fallback card derived from the URL origin.
  * @param {string} rawUrl - the URL to preview
  * @returns {Promise<{success: boolean, data: object}>}
  * @throws {InvalidError} malformed/unsupported initial URL or unresolvable host (422)
@@ -182,7 +144,6 @@ const tryProfiles = async (url, profiles) => {
 export const getPreview = async (rawUrl) => {
     const url = validateUrl(rawUrl);
     const siteUrl = `${new URL(url).origin}/`;
-    const provider = getProviderFallback(url);
     const direct = await tryProfiles(url, BROWSER_PROFILES);
 
     if (direct.result)
@@ -198,7 +159,6 @@ export const getPreview = async (rawUrl) => {
                     url,
                     siteUrl,
                     fallback: true,
-                    provider: provider?.id ?? null,
                     fallbackReason: direct.fallbackReason,
                 },
             };
@@ -210,12 +170,11 @@ export const getPreview = async (rawUrl) => {
         success: true,
         data: {
             url,
-            title: provider?.title ?? hostname.replace(/^www\./, ""),
-            description: provider?.description ?? null,
+            title: hostname.replace(/^www\./, ""),
+            description: null,
             image: null,
             icon: null,
             fallback: true,
-            provider: provider?.id ?? null,
             fallbackReason: direct.fallbackReason,
             siteUrl,
             metadataUrl: null,

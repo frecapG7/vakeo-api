@@ -9,42 +9,37 @@ const describeIntegration = process.env.RUN_LINK_PREVIEW_INTEGRATION === "1"
 
 const SITES = [
     {
-        provider: "booking",
         url: "https://www.booking.com/hotel/fr/le-cosy",
-        fallbackTitle: "Booking.com",
+        fallbackTitle: "booking.com",
     },
     {
-        provider: "airbnb",
         url: "https://www.airbnb.fr/s/Paris--France/homes",
-        fallbackTitle: "Airbnb",
+        fallbackTitle: "airbnb.fr",
     },
     {
-        provider: "tricount",
         url: "https://www.tricount.com/",
-        fallbackTitle: "Tricount",
+        fallbackTitle: "tricount.com",
     },
     {
-        provider: "tricount",
         url: "https://www.tricount.com/__link-preview-missing__",
-        fallbackTitle: "Tricount",
+        fallbackTitle: "tricount.com",
         expectHomeFallback: true,
     },
     {
-        provider: "easyjet",
         url: "https://www.easyjet.com/",
-        fallbackTitle: "easyJet",
+        fallbackTitle: "easyjet.com",
     },
 ];
 
 jest.setTimeout(120000);
 
 describeIntegration("getPreview real-site integration (opt-in)", () => {
-    test.each(SITES)("$provider — $url", async ({ provider, url, fallbackTitle, expectHomeFallback = false }) => {
+    test.each(SITES)("$url", async ({ url, fallbackTitle, expectHomeFallback = false }) => {
         const result = await getPreview(url);
-        console.info(`[integration] ${provider}: fallback=${result.data.fallback}, reason=${result.data.fallbackReason ?? "none"}, metadataUrl=${result.data.metadataUrl}, title=${JSON.stringify(result.data.title)}`);
+        console.info(`[integration] ${url}: fallback=${result.data.fallback}, reason=${result.data.fallbackReason ?? "none"}, metadataUrl=${result.data.metadataUrl}, title=${JSON.stringify(result.data.title)}`);
 
         expect(result.success).toBe(true);
-        expect(result.data.provider).toBe(provider);
+        expect(result.data).not.toHaveProperty("provider");
         expect(result.data.fallback).toEqual(expect.any(Boolean));
         expect(result.data.url).toBe(url);
         expect(new URL(result.data.url).protocol).toBe("https:");
@@ -53,12 +48,10 @@ describeIntegration("getPreview real-site integration (opt-in)", () => {
 
         if (expectHomeFallback) {
             expect(result.data.fallback).toBe(true);
-            expect(result.data.url).toBe(url);
             expect(new URL(result.data.metadataUrl).origin).toBe(new URL(result.data.siteUrl).origin);
         }
 
         if (result.data.fallback) {
-            expect(result.data.url).toBe(url);
             expect(["bot_blocked", "fetch_error"]).toContain(result.data.fallbackReason);
 
             if (result.data.metadataUrl !== null) {
@@ -69,8 +62,7 @@ describeIntegration("getPreview real-site integration (opt-in)", () => {
             }
 
             expect(result.data.title).toBe(fallbackTitle);
-            expect(result.data.description).toEqual(expect.any(String));
-            expect(result.data.description.length).toBeGreaterThan(0);
+            expect(result.data.description).toBeNull();
             expect(result.data.image).toBeNull();
             expect(result.data.icon).toBeNull();
             return;
