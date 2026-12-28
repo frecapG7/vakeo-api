@@ -30,20 +30,18 @@ describe("POST /link-preview (v3)", () => {
     const validBody = { url: "https://example.com/page" };
 
     test("delegates to the service and returns the card (200)", async () => {
-        mockLinkPreviewService.getPreview.mockResolvedValueOnce({
-            success: true,
-            data: {
-                url: "https://example.com/page",
-                title: "Le bon plan",
-                description: null,
-                image: null,
-                icon: null,
-                fallback: false,
-                fallbackReason: null,
-                siteUrl: "https://example.com/",
-                metadataUrl: "https://example.com/page",
-            },
-        });
+        const card = {
+            url: "https://example.com/page",
+            title: "Le bon plan",
+            description: null,
+            image: null,
+            icon: null,
+            fallback: false,
+            fallbackReason: null,
+            siteUrl: "https://example.com/",
+            metadataUrl: "https://example.com/page",
+        };
+        mockLinkPreviewService.getPreview.mockResolvedValueOnce(card);
 
         const res = await fetch(`${baseUrl}/link-preview`, {
             method: "POST",
@@ -53,7 +51,9 @@ describe("POST /link-preview (v3)", () => {
 
         expect(res.status).toBe(200);
         const body = await res.json();
-        expect(body.data.title).toBe("Le bon plan");
+        expect(body).toEqual(card);
+        expect(body).not.toHaveProperty("success");
+        expect(body).not.toHaveProperty("data");
         expect(mockLinkPreviewService.getPreview).toHaveBeenCalledWith("https://example.com/page");
     });
 

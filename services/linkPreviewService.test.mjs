@@ -144,18 +144,15 @@ describe("getPreview", () => {
         const result = await getPreview("https://example.com/page");
 
         expect(result).toEqual({
-            success: true,
-            data: {
-                url: "https://example.com/page",
-                title: "Le bon plan",
-                description: "Une super page",
-                image: "https://img.example.com/a.jpg",
-                icon: "https://img.example.com/favicon.ico",
-                fallback: false,
-                fallbackReason: null,
-                siteUrl: "https://example.com/",
-                metadataUrl: "https://example.com/page",
-            },
+            url: "https://example.com/page",
+            title: "Le bon plan",
+            description: "Une super page",
+            image: "https://img.example.com/a.jpg",
+            icon: "https://img.example.com/favicon.ico",
+            fallback: false,
+            fallbackReason: null,
+            siteUrl: "https://example.com/",
+            metadataUrl: "https://example.com/page",
         });
         expect(mockFetch).toHaveBeenCalledTimes(1);
         expect(mockAgentClose).toHaveBeenCalledTimes(1);
@@ -177,10 +174,10 @@ describe("getPreview", () => {
 
         const result = await getPreview("https://www.booking.com/hotel/fr/le-cosy");
 
-        expect(result.data.title).toBe("Hôtel Le Cosy — Booking.com");
-        expect(result.data.fallback).toBe(false);
-        expect(result.data.fallbackReason).toBeNull();
-        expect(result.data.metadataUrl).toBe("https://www.booking.com/hotel/fr/le-cosy");
+        expect(result.title).toBe("Hôtel Le Cosy — Booking.com");
+        expect(result.fallback).toBe(false);
+        expect(result.fallbackReason).toBeNull();
+        expect(result.metadataUrl).toBe("https://www.booking.com/hotel/fr/le-cosy");
         expect(mockFetch).toHaveBeenCalledTimes(2);
         expect(mockFetch.mock.calls[0][1].headers["user-agent"]).toMatch(/Chrome/);
         expect(mockFetch.mock.calls[1][1].headers["user-agent"]).toMatch(/Safari/);
@@ -201,18 +198,15 @@ describe("getPreview", () => {
         const result = await getPreview("https://www.booking.com/hotel/fr/le-cosy");
 
         expect(result).toEqual({
-            success: true,
-            data: {
-                url: "https://www.booking.com/hotel/fr/le-cosy",
-                title: "Booking.com",
-                description: "Des hôtels dans le monde entier.",
-                image: "https://img.example.com/booking-home.jpg",
-                icon: "https://img.example.com/booking-home.ico",
-                fallback: true,
-                fallbackReason: "fetch_error",
-                siteUrl: "https://www.booking.com/",
-                metadataUrl: "https://www.booking.com/",
-            },
+            url: "https://www.booking.com/hotel/fr/le-cosy",
+            title: "Booking.com",
+            description: "Des hôtels dans le monde entier.",
+            image: "https://img.example.com/booking-home.jpg",
+            icon: "https://img.example.com/booking-home.ico",
+            fallback: true,
+            fallbackReason: "fetch_error",
+            siteUrl: "https://www.booking.com/",
+            metadataUrl: "https://www.booking.com/",
         });
         expect(mockFetch).toHaveBeenCalledTimes(3);
         expect(mockFetch.mock.calls[2][0]).toBe("https://www.booking.com/");
@@ -225,7 +219,7 @@ describe("getPreview", () => {
 
         const result = await getPreview("https://www.booking.com/hotel/fr/le-cosy");
 
-        expect(result.data).toEqual({
+        expect(result).toEqual({
             url: "https://www.booking.com/hotel/fr/le-cosy",
             title: "booking.com",
             description: null,
@@ -245,7 +239,7 @@ describe("getPreview", () => {
 
         const result = await getPreview("https://www.example.com/");
 
-        expect(result.data).toEqual({
+        expect(result).toEqual({
             url: "https://www.example.com/",
             title: "example.com",
             description: null,
@@ -265,7 +259,7 @@ describe("getPreview", () => {
 
         const result = await getPreview("https://www.tricount.com/");
 
-        expect(result.data).toEqual({
+        expect(result).toEqual({
             url: "https://www.tricount.com/",
             title: "tricount.com",
             description: null,
@@ -288,9 +282,9 @@ describe("getPreview", () => {
 
         const result = await getPreview("https://example.com/page");
 
-        expect(result.data.fallback).toBe(false);
-        expect(result.data.url).toBe("https://example.com/page");
-        expect(result.data.metadataUrl).toBe("https://example.com/next");
+        expect(result.fallback).toBe(false);
+        expect(result.url).toBe("https://example.com/page");
+        expect(result.metadataUrl).toBe("https://example.com/next");
         expect(mockFetch).toHaveBeenCalledTimes(2);
         expect(mockFetch.mock.calls[1][0]).toBe("https://example.com/next");
         expect(mockFetch.mock.calls[1][1].signal).toBe(mockFetch.mock.calls[0][1].signal);
@@ -311,7 +305,7 @@ describe("getPreview", () => {
 
         const result = await getPreview("https://example.com/");
 
-        expect(result.data.fallbackReason).toBe("fetch_error");
+        expect(result.fallbackReason).toBe("fetch_error");
         expect(mockFetch).toHaveBeenCalledTimes(2);
         expect(mockFetch.mock.calls.every(([target]) => target === "https://example.com/")).toBe(true);
         expect(mockGetPreviewFromContent).not.toHaveBeenCalled();
@@ -335,8 +329,8 @@ describe("getPreview", () => {
 
         const result = await getPreview("https://example.com/");
 
-        expect(result.data.fallback).toBe(true);
-        expect(result.data.fallbackReason).toBe("fetch_error");
+        expect(result.fallback).toBe(true);
+        expect(result.fallbackReason).toBe("fetch_error");
         expect(mockFetch).toHaveBeenCalledTimes(2);
         expect(mockFetch.mock.calls.every(([target]) => target === "https://example.com/")).toBe(true);
         expect(mockLookup.mock.calls.some(([hostname]) => hostname === "private.example.com")).toBe(true);
@@ -352,7 +346,7 @@ describe("getPreview", () => {
 
         const result = await getPreview("https://example.com/");
 
-        expect(result.data.fallbackReason).toBe("fetch_error");
+        expect(result.fallbackReason).toBe("fetch_error");
         expect(mockFetch).toHaveBeenCalledTimes(8);
         expect(mockGetPreviewFromContent).not.toHaveBeenCalled();
     });
@@ -364,7 +358,7 @@ describe("getPreview", () => {
 
         const result = await getPreview("https://example.com/");
 
-        expect(result.data.fallbackReason).toBe("bot_blocked");
+        expect(result.fallbackReason).toBe("bot_blocked");
         expect(mockGetPreviewFromContent).not.toHaveBeenCalled();
     });
 
@@ -378,7 +372,7 @@ describe("getPreview", () => {
             controller.abort();
             const result = await pendingResult;
 
-            expect(result.data.fallbackReason).toBe("fetch_error");
+            expect(result.fallbackReason).toBe("fetch_error");
             expect(mockFetch).not.toHaveBeenCalled();
         } finally {
             timeoutSpy.mockRestore();
@@ -392,7 +386,7 @@ describe("getPreview", () => {
 
         const result = await getPreview("https://example.com/");
 
-        expect(result.data.fallbackReason).toBe("fetch_error");
+        expect(result.fallbackReason).toBe("fetch_error");
         expect(mockGetPreviewFromContent).not.toHaveBeenCalled();
         expect(mockFetch).toHaveBeenCalledTimes(2);
     });
@@ -404,7 +398,7 @@ describe("getPreview", () => {
 
         const result = await getPreview("https://example.com/");
 
-        expect(result.data.fallbackReason).toBe("fetch_error");
+        expect(result.fallbackReason).toBe("fetch_error");
         expect(mockGetPreviewFromContent).not.toHaveBeenCalled();
         expect(mockFetch).toHaveBeenCalledTimes(2);
     });
@@ -423,7 +417,7 @@ describe("getPreview", () => {
 
         const result = await getPreview("https://example.com/");
 
-        expect(result.data.fallbackReason).toBe("fetch_error");
+        expect(result.fallbackReason).toBe("fetch_error");
         expect(mockGetPreviewFromContent).not.toHaveBeenCalled();
     });
 

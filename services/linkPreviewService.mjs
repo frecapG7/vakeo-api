@@ -83,18 +83,15 @@ const validateUrl = (rawUrl) => {
 const attemptPreview = async (url, headers) => {
     const preview = await fetchPage(url, headers);
     return {
-        success: true,
-        data: {
-            url,
-            title: preview.title,
-            description: preview.description ?? null,
-            image: preview?.images?.[0] ?? null,
-            icon: preview?.favicons?.[0] ?? null,
-            fallback: false,
-            fallbackReason: null,
-            siteUrl: `${new URL(url).origin}/`,
-            metadataUrl: preview.url,
-        },
+        url,
+        title: preview.title,
+        description: preview.description ?? null,
+        image: preview?.images?.[0] ?? null,
+        icon: preview?.favicons?.[0] ?? null,
+        fallback: false,
+        fallbackReason: null,
+        siteUrl: `${new URL(url).origin}/`,
+        metadataUrl: preview.url,
     };
 };
 
@@ -114,7 +111,7 @@ const tryProfiles = async (url, profiles) => {
     for (const headers of profiles) {
         try {
             const result = await attemptPreview(url, headers);
-            if (!isAccessDenied(result.data))
+            if (!isAccessDenied(result))
                 return { result, fallbackReason: null };
             fallbackReason = "bot_blocked";
         } catch (err) {
@@ -133,11 +130,11 @@ const tryProfiles = async (url, profiles) => {
  * Builds a preview card for a URL.
  * - Validates the URL (https only) and every resolved address (SSRF guard).
  * - Tries each browser profile until one gets real content.
- * - Keeps the submitted URL in data.url and the parsed page in metadataUrl.
+ * - Keeps the submitted URL in url and the parsed page in metadataUrl.
  * - Tries the site home once when the deep link fails, then degrades to a
  *   generic domain fallback card derived from the URL origin.
  * @param {string} rawUrl - the URL to preview
- * @returns {Promise<{success: boolean, data: object}>}
+ * @returns {Promise<object>} the preview card directly, without an envelope
  * @throws {InvalidError} malformed/unsupported initial URL or unresolvable host (422)
  * @throws {ForbiddenError} initial URL targets a private address (403)
  */
@@ -153,31 +150,25 @@ export const getPreview = async (rawUrl) => {
         const home = await tryProfiles(siteUrl, [BROWSER_PROFILES[0]]);
         if (home.result) {
             return {
-                success: true,
-                data: {
-                    ...home.result.data,
-                    url,
-                    siteUrl,
-                    fallback: true,
-                    fallbackReason: direct.fallbackReason,
-                },
+                ...home.result,
+                url,
+                siteUrl,
+                fallback: true,
+                fallbackReason: direct.fallbackReason,
             };
         }
     }
 
     const { hostname } = new URL(url);
     return {
-        success: true,
-        data: {
-            url,
-            title: hostname.replace(/^www\./, ""),
-            description: null,
-            image: null,
-            icon: null,
-            fallback: true,
-            fallbackReason: direct.fallbackReason,
-            siteUrl,
-            metadataUrl: null,
-        },
+        url,
+        title: hostname.replace(/^www\./, ""),
+        description: null,
+        image: null,
+        icon: null,
+        fallback: true,
+        fallbackReason: direct.fallbackReason,
+        siteUrl,
+        metadataUrl: null,
     };
 };
