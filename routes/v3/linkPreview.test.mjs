@@ -39,6 +39,10 @@ describe("POST /link-preview (v3)", () => {
                 image: null,
                 icon: null,
                 fallback: false,
+                provider: null,
+                fallbackReason: null,
+                siteUrl: "https://example.com/",
+                metadataUrl: "https://example.com/page",
             },
         });
 
