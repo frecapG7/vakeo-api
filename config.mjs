@@ -1,5 +1,6 @@
 import dotenv from "dotenv";
-dotenv.config();
+// dotenv >= 18 logs the injected env vars by default; keep the previous silent behavior.
+dotenv.config({ quiet: true });
 
 const tokenSecret = process.env.TOKEN_SECRET;
 if (typeof tokenSecret !== "string" || tokenSecret.length < 32)
