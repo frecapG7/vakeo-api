@@ -233,6 +233,62 @@ describe("getPreview", () => {
         expect(mockFetch).toHaveBeenCalledTimes(3);
     });
 
+    test("degrades a home DNS failure to the generic filler instead of 422", async () => {
+        let lookups = 0;
+        mockLookup.mockImplementation((hostname, options, cb) => {
+            lookups += 1;
+            if (lookups >= 3)
+                return cb(new Error("ENOTFOUND"));
+            return publicLookup(hostname, options, cb);
+        });
+        mockFetch
+            .mockRejectedValueOnce(new Error("Network down"))
+            .mockRejectedValueOnce(new Error("Network down"));
+
+        const result = await getPreview("https://www.booking.com/hotel/fr/le-cosy");
+
+        expect(result).toEqual({
+            url: "https://www.booking.com/hotel/fr/le-cosy",
+            title: "booking.com",
+            description: null,
+            image: null,
+            icon: null,
+            fallback: true,
+            fallbackReason: "fetch_error",
+            siteUrl: "https://www.booking.com/",
+            metadataUrl: null,
+        });
+        expect(mockFetch).toHaveBeenCalledTimes(2);
+    });
+
+    test("degrades a home private address to the generic filler instead of 403", async () => {
+        let lookups = 0;
+        mockLookup.mockImplementation((hostname, options, cb) => {
+            lookups += 1;
+            if (lookups >= 3)
+                return cb(null, [{ address: "127.0.0.1", family: 4 }]);
+            return publicLookup(hostname, options, cb);
+        });
+        mockFetch
+            .mockRejectedValueOnce(new Error("Network down"))
+            .mockRejectedValueOnce(new Error("Network down"));
+
+        const result = await getPreview("https://www.booking.com/hotel/fr/le-cosy");
+
+        expect(result).toEqual({
+            url: "https://www.booking.com/hotel/fr/le-cosy",
+            title: "booking.com",
+            description: null,
+            image: null,
+            icon: null,
+            fallback: true,
+            fallbackReason: "fetch_error",
+            siteUrl: "https://www.booking.com/",
+            metadataUrl: null,
+        });
+        expect(mockFetch).toHaveBeenCalledTimes(2);
+    });
+
     test("keeps the same generic domain fallback for any domain", async () => {
         mockPreviewResponse(fullPreview({ title: "Attention Required! | Cloudflare" }));
         mockPreviewResponse(fullPreview({ title: "Sorry, you have been blocked" }));

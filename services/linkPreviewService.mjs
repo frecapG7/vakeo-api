@@ -105,7 +105,7 @@ const getErrorCode = (err) => {
     return err?.name ?? "UnknownError";
 };
 
-const tryProfiles = async (url, profiles) => {
+const tryProfiles = async (url, profiles, { rethrowValidationErrors = true } = {}) => {
     let fallbackReason = "fetch_error";
 
     for (const headers of profiles) {
@@ -115,7 +115,7 @@ const tryProfiles = async (url, profiles) => {
                 return { result, fallbackReason: null };
             fallbackReason = "bot_blocked";
         } catch (err) {
-            if (err instanceof InvalidError || err instanceof ForbiddenError)
+            if (rethrowValidationErrors && (err instanceof InvalidError || err instanceof ForbiddenError))
                 throw err;
             fallbackReason = err.fallbackReason ?? "fetch_error";
             const detail = err.fallbackReason ? err.message : getErrorCode(err);
@@ -147,7 +147,10 @@ export const getPreview = async (rawUrl) => {
         return direct.result;
 
     if (siteUrl !== url) {
-        const home = await tryProfiles(siteUrl, [BROWSER_PROFILES[0]]);
+        // Secondary fetch on an already-validated host: a transient DNS or
+        // SSRF failure here must degrade to the generic filler, not escape
+        // as 422/403 — only the initial URL may 403/422 per the contract.
+        const home = await tryProfiles(siteUrl, [BROWSER_PROFILES[0]], { rethrowValidationErrors: false });
         if (home.result) {
             return {
                 ...home.result,
