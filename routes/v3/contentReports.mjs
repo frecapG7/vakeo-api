@@ -27,18 +27,21 @@ const reportLimiter = rateLimit({
  * @body {string} subjectId - id of the reported item
  * @body {string} reason - one of CONTENT_REPORT_REASONS
  * @body {string} [comment] - optional free text, ≤ 500 chars
+ * @body {string} [reporterEmail] - optional contact address (DSA art. 16),
+ *   normalized by the service; empty → null, malformed → 422
  * @returns {object} - 201 { report, alreadyReported: false } on a fresh report,
  *   200 { report, alreadyReported: true } when this member already reported the
  *   item. Unknown item (or wrong trip) → 404, own content → 403, bad payload → 422.
  */
 app.post("/trips/:tripId/reports", auth, async (req, res) => {
     const { rawId } = await loadTripContext(req, requireMembership);
-    const { subjectType, subjectId, reason, comment } = req.body ?? {};
+    const { subjectType, subjectId, reason, comment, reporterEmail } = req.body ?? {};
     const { report, alreadyReported } = await reportContent(rawId, req.user._id, {
         subjectType,
         subjectId,
         reason,
-        comment
+        comment,
+        reporterEmail
     });
     return res.status(alreadyReported ? 200 : 201).json({ report, alreadyReported });
 });
@@ -49,12 +52,14 @@ app.post("/trips/:tripId/reports", auth, async (req, res) => {
  * @body {string} subjectId - id of the reported item
  * @body {string} reason - one of CONTENT_REPORT_REASONS
  * @body {string} [comment] - optional free text, ≤ 500 chars
+ * @body {string} [reporterEmail] - optional contact address (art. 16) for the
+ *   deferred acknowledgement; malformed → 422 like any other payload error
  * @returns {object} - 202 { received: true }, also for an unknown or unscopable
  *   subject: the endpoint must not be an existence oracle. Invalid payloads → 422.
  */
 app.post("/reports", reportLimiter, async (req, res) => {
-    const { subjectType, subjectId, reason, comment } = req.body ?? {};
-    await reportContentAnonymously({ subjectType, subjectId, reason, comment });
+    const { subjectType, subjectId, reason, comment, reporterEmail } = req.body ?? {};
+    await reportContentAnonymously({ subjectType, subjectId, reason, comment, reporterEmail });
     return res.status(202).json({ received: true });
 });
 

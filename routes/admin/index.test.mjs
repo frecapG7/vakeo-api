@@ -113,10 +113,23 @@ describe("unknown admin routes", () => {
 
     test("an unknown mutating route is also a 404", async () => {
         await withApp(null, async (baseUrl) => {
-            const res = await fetch(`${baseUrl}/admin/reports/nope`, { method: "POST" });
+            const res = await fetch(`${baseUrl}/admin/nope`, { method: "POST" });
 
             expect(res.status).toBe(404);
             expect((await res.json()).message).toContain("Unknown admin route");
+        });
+    });
+
+    test("under a guarded prefix, an unknown route asks for a session first", async () => {
+        // L2/L3 montent `requireAdmin` sur les préfixes /reports et /moderation :
+        // une URL inconnue SOUS ces préfixes répond 401 sans session (une route
+        // protégée n'énumère pas sa surface), et 404 une fois authentifiée. Les
+        // deux cas sont couverts : ici le 401, dans reports.test.mjs le 404.
+        await withApp(null, async (baseUrl) => {
+            const res = await fetch(`${baseUrl}/admin/reports/nope`, { method: "POST" });
+
+            expect(res.status).toBe(401);
+            expect(await res.json()).toEqual({ message: "Unauthorized" });
         });
     });
 });

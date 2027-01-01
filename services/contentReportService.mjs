@@ -12,6 +12,7 @@ import ContentReport, {
     CONTENT_REPORT_SUBJECTS
 } from "../models/contentReportModel.mjs";
 import { ForbiddenError, InvalidError, NotFoundError } from "../utils/errors.mjs";
+import { normalizeReporterEmail } from "../utils/reporterEmail.mjs";
 
 export { CONTENT_REPORT_REASONS, CONTENT_REPORT_SUBJECTS };
 
@@ -27,7 +28,11 @@ const SUBJECT_TEXT_MAX_LENGTH = 500;
 const SUBJECTS = {
     message: {
         model: Message,
-        projection: "text user",
+        // `moderation` est ajouté à la projection pour le back-office : le
+        // détail d'un signalement expose l'état du message masqué. Le service de
+        // signalement, lui, ne masque jamais rien — il garde l'accès au texte
+        // d'origine, c'est de la donnée interne.
+        projection: "text user moderation",
         tripScoped: true,
         text: (doc) => doc.text,
         owners: (doc) => [doc.user]
@@ -125,6 +130,24 @@ const normalizeComment = (comment) => {
 };
 
 /**
+ * Charge le sujet pour le back-office (issue #87 : `resolveSubject` est
+ * l'enveloppe publique de `loadSubject`, **jamais une copie de la table
+ * `SUBJECTS`** — une copie divergerait au premier type ajouté).
+ *
+ * Elle renvoie le descriptif complet (`doc`, `trip`, `subjectText`, `owners`) et
+ * pas un simple booléen : le détail d'un signalement en dérive `subject.exists`,
+ * et L3 en dérive le `trip` de sa décision. `tripId` est optionnel — le
+ * back-office n'a pas de contexte de voyage, sauf pour un siège, qu'il peut
+ * scoper avec le `trip` dénormalisé du signalement (un `TripUser` ne référence
+ * pas son voyage).
+ * @param {string} subjectType - type du sujet (whitelist CONTENT_REPORT_SUBJECTS)
+ * @param {string} subjectId - id du sujet
+ * @param {string|null} [tripId] - contexte de voyage, quand il est connu
+ * @returns {Promise<{ doc: object, trip: any, subjectText: string, owners: any[] }|null>} `null` si introuvable
+ */
+export const resolveSubject = (subjectType, subjectId, tripId = null) => loadSubject(subjectType, subjectId, tripId);
+
+/**
  * Loads the reported document, enforcing the trip scope when a trip context is
  * known (seat channel). Returns null when the subject does not exist inside the
  * trip — the caller decides whether that is a 404 or a silent drop.
@@ -164,27 +187,60 @@ const loadSubject = async (subjectType, subjectId, tripId = null) => {
     return { doc, trip: tripId ?? doc.trip, subjectText: capSubjectText(subject.text(doc)), owners: subject.owners(doc) };
 };
 
-const buildReport = ({ subjectType, subjectId, trip, reporter, reason, comment, subjectText }) => ({
+const buildReport = ({ subjectType, subjectId, trip, reporter, reporterEmail, reason, comment, subjectText }) => ({
     subjectType,
     subjectId,
     trip,
     reporter,
+    // Clé OMISE quand il n'y a pas d'adresse (jamais `null`) : l'index
+    // `{ reporterEmail: 1 }` est sparse, et des `null` écrits sur chaque ligne
+    // le rempliraient de valeurs nulles jusqu'à le rendre décoratif.
+    ...(reporterEmail ? { reporterEmail } : {}),
     reason,
     comment,
     subjectText
 });
 
 /**
+ * Masquage À LA SORTIE du snapshot de la réponse v3, quand le sujet est
+ * actuellement retiré (issue #88, décision D-L3-5).
+ *
+ * Pourquoi masquer à la sortie et pas en base : le snapshot stocké est la preuve
+ * interne de l'art. 17 (l'auteur peut éditer ou supprimer juste après, et le
+ * texte d'un contenu retiré n'est jamais effacé). Seule la lecture publique le
+ * masque, et `/admin` continue de le servir. Le signalement d'un sujet retiré
+ * reste **accepté** (une notification DCA/DSA reste légitime, et refuser ferait
+ * perdre la trace) : c'est la réponse qui ne doit plus porter le texte.
+ *
+ * Sans ça, `POST /v3/trips/:tripId/reports` sur un message déjà masqué rendait
+ * jusqu'à 500 caractères du texte retiré — sur le chemin de création comme sur
+ * celui de l'anti-doublon (`alreadyReported`), qui renvoie le snapshot d'origine.
+ * @param {object} report - document ContentReport (ou objet plat)
+ * @param {boolean} subjectRemoved - le sujet est-il un message actuellement retiré ?
+ * @returns {object} le rapport tel qu'il doit sortir de la surface v3
+ */
+const toV3Report = (report, subjectRemoved) => {
+    if (!subjectRemoved)
+        return report;
+    const plain = typeof report?.toObject === "function" ? report.toObject() : report;
+    return { ...plain, subjectText: null };
+};
+
+/**
  * Seat channel: a trip member reports one item of the trip.
  * Idempotent per (subject, reporter): a second report returns the existing one
  * with `alreadyReported: true` instead of throwing, so the client can settle its
  * "already reported" state without an error path.
+ * @param {string} tripId - trip of the reported item (route scope)
+ * @param {string} reporterId - reporting seat
+ * @param {object} payload - `{ subjectType, subjectId, reason, comment?, reporterEmail? }`
  * @returns {Promise<{ report: object, alreadyReported: boolean }>}
  */
-export const reportContent = async (tripId, reporterId, { subjectType, subjectId, reason, comment } = {}) => {
+export const reportContent = async (tripId, reporterId, { subjectType, subjectId, reason, comment, reporterEmail } = {}) => {
     assertValidSubjectType(subjectType);
     assertValidReason(reason);
     const normalizedComment = normalizeComment(comment);
+    const normalizedReporterEmail = normalizeReporterEmail(reporterEmail);
 
     if (!isObjectIdString(subjectId))
         throw new NotFoundError(`${subjectType} ${subjectId} not found`);
@@ -200,25 +256,32 @@ export const reportContent = async (tripId, reporterId, { subjectType, subjectId
         subjectId: subject.doc._id,
         trip: subject.trip,
         reporter: reporterId,
+        reporterEmail: normalizedReporterEmail,
         reason,
         comment: normalizedComment,
+        // Le DOCUMENT stocke toujours le snapshot intégral (preuve interne) ;
+        // c'est la réponse qui est masquée plus bas si le sujet est retiré.
         subjectText: subject.subjectText
     });
 
+    // Sujet actuellement retiré : la réponse v3 ne porte plus son texte, sur les
+    // DEUX chemins de retour (création et anti-doublon).
+    const subjectRemoved = subjectType === "message" && subject.doc?.moderation?.state === "removed";
+
     try {
-        return { report: await ContentReport.create(payload), alreadyReported: false };
+        return { report: toV3Report(await ContentReport.create(payload), subjectRemoved), alreadyReported: false };
     } catch (error) {
         if (error?.code !== 11000)
             throw error;
         // Unique (subject, reporter) index tripped: the report already exists.
         const existing = await ContentReport.findOne({ subjectType, subjectId: subject.doc._id, reporter: reporterId });
         if (existing)
-            return { report: existing, alreadyReported: true };
+            return { report: toV3Report(existing, subjectRemoved), alreadyReported: true };
         // The conflicting row was deleted between the insert and this read: retry
         // the insert rather than answering 200 with a null report. If the
         // duplicate trips a second time, that error surfaces instead of a fake
         // success — the client can retry, which the idempotency makes safe.
-        return { report: await ContentReport.create(payload), alreadyReported: false };
+        return { report: toV3Report(await ContentReport.create(payload), subjectRemoved), alreadyReported: false };
     }
 };
 
@@ -231,12 +294,20 @@ export const reportContent = async (tripId, reporterId, { subjectType, subjectId
  * The outcome is deliberately uniform — `{ received: true }` for an unknown,
  * malformed or unscopable subject as well, so the endpoint is not an existence
  * oracle.
+ *
+ * `reporterEmail` is optional here too (art. 16 puts the two channels on the
+ * same footing): it is the only way an anonymous reporter can be answered, and
+ * capturing it now is what makes the deferred acknowledgement (L9) possible
+ * without touching the schema again. It never breaks the uniform 202 — a
+ * malformed address is a payload error (422), not a subject-existence signal.
+ * @param {object} payload - `{ subjectType, subjectId, reason, comment?, reporterEmail? }`
  * @returns {Promise<{ received: true }>}
  */
-export const reportContentAnonymously = async ({ subjectType, subjectId, reason, comment } = {}) => {
+export const reportContentAnonymously = async ({ subjectType, subjectId, reason, comment, reporterEmail } = {}) => {
     assertValidSubjectType(subjectType);
     assertValidReason(reason);
     const normalizedComment = normalizeComment(comment);
+    const normalizedReporterEmail = normalizeReporterEmail(reporterEmail);
 
     if (!isObjectIdString(subjectId))
         return { received: true };
@@ -250,6 +321,7 @@ export const reportContentAnonymously = async ({ subjectType, subjectId, reason,
         subjectId: subject.doc._id,
         trip: subject.trip,
         reporter: null,
+        reporterEmail: normalizedReporterEmail,
         reason,
         comment: normalizedComment,
         subjectText: subject.subjectText

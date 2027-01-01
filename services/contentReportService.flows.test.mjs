@@ -48,7 +48,7 @@ describe("contentReportService — seat channel", () => {
         });
 
         expect(result).toEqual({ report: { _id: "report1", status: "pending" }, alreadyReported: false });
-        expect(mockMessage.findOne).toHaveBeenCalledWith({ _id: SUBJECT_ID, trip: "trip123" }, "text user");
+        expect(mockMessage.findOne).toHaveBeenCalledWith({ _id: SUBJECT_ID, trip: "trip123" }, "text user moderation");
         expect(mockContentReport.create).toHaveBeenCalledWith({
             subjectType: "message",
             subjectId: SUBJECT_ID,
@@ -58,6 +58,9 @@ describe("contentReportService — seat channel", () => {
             comment: null,
             subjectText: "idiot",
         });
+        // No address: the key is ABSENT, not null — a `null` would fill the
+        // sparse reporterEmail index with null values and make it decorative.
+        expect(Object.hasOwn(mockContentReport.create.mock.calls[0][0], "reporterEmail")).toBe(false);
     });
 
     test("trims the optional comment and blanks it when empty", async () => {
@@ -69,6 +72,81 @@ describe("contentReportService — seat channel", () => {
 
         await reportContent("trip123", "member1", { subjectType: "message", subjectId: SUBJECT_ID, reason: "spam", comment: "   " });
         expect(mockContentReport.create.mock.calls[1][0].comment).toBeNull();
+    });
+
+    test("stores the reporter email trimmed and lowercased, and omits the key when empty", async () => {
+        // DSA art. 16: one shape in the column, whichever channel sends it.
+        mockMessage.findOne.mockResolvedValue({ _id: SUBJECT_ID, text: "spam", user: "author1" });
+        mockContentReport.create.mockResolvedValue({ _id: "report1" });
+
+        await reportContent("trip123", "member1", { subjectType: "message", subjectId: SUBJECT_ID, reason: "spam", reporterEmail: "  Ops@Vakeo.FR " });
+        expect(mockContentReport.create.mock.calls[0][0].reporterEmail).toBe("ops@vakeo.fr");
+
+        await reportContent("trip123", "member1", { subjectType: "message", subjectId: SUBJECT_ID, reason: "spam", reporterEmail: "   " });
+        expect(Object.hasOwn(mockContentReport.create.mock.calls[1][0], "reporterEmail")).toBe(false);
+
+        await reportContent("trip123", "member1", { subjectType: "message", subjectId: SUBJECT_ID, reason: "spam" });
+        expect(Object.hasOwn(mockContentReport.create.mock.calls[2][0], "reporterEmail")).toBe(false);
+    });
+
+    test("un message retiré : la réponse porte subjectText null, le document garde le texte", async () => {
+        // Une notification DCA/DSA reste légitime sur un contenu déjà masqué (et
+        // refuser ferait perdre la trace), mais la réponse v3 ne doit plus rendre
+        // le texte retiré — c'est la surface v3 qui rouvrait la lecture masquée.
+        mockMessage.findOne.mockResolvedValueOnce({
+            _id: SUBJECT_ID,
+            text: "T'es vraiment un nul, dégage.",
+            user: "author1",
+            moderation: { state: "removed", at: new Date(), reasonCode: "harassment" },
+        });
+        mockContentReport.create.mockResolvedValueOnce({ _id: "report1", subjectText: "T'es vraiment un nul, dégage." });
+
+        const { report } = await reportContent("trip123", "member1", {
+            subjectType: "message",
+            subjectId: SUBJECT_ID,
+            reason: "harassment",
+        });
+
+        expect(report.subjectText).toBeNull();
+        // Masquage à la SORTIE, jamais en base : la preuve interne reste entière.
+        expect(mockContentReport.create.mock.calls[0][0].subjectText).toBe("T'es vraiment un nul, dégage.");
+    });
+
+    test("alreadyReported sur un message retiré : subjectText null aussi", async () => {
+        mockMessage.findOne.mockResolvedValueOnce({
+            _id: SUBJECT_ID,
+            text: "T'es vraiment un nul, dégage.",
+            user: "author1",
+            moderation: { state: "removed", at: new Date(), reasonCode: "harassment" },
+        });
+        mockContentReport.create.mockRejectedValueOnce(Object.assign(new Error("duplicate key"), { code: 11000 }));
+        mockContentReport.findOne.mockResolvedValueOnce({
+            _id: "report1",
+            subjectText: "T'es vraiment un nul, dégage.",
+        });
+
+        const result = await reportContent("trip123", "member1", {
+            subjectType: "message",
+            subjectId: SUBJECT_ID,
+            reason: "spam",
+        });
+
+        expect(result.alreadyReported).toBe(true);
+        expect(result.report.subjectText).toBeNull();
+        expect(result.report._id).toBe("report1");
+    });
+
+    test("un message visible garde son subjectText", async () => {
+        mockMessage.findOne.mockResolvedValueOnce({ _id: SUBJECT_ID, text: "spam", user: "author1" });
+        mockContentReport.create.mockResolvedValueOnce({ _id: "report1", subjectText: "spam" });
+
+        const { report } = await reportContent("trip123", "member1", {
+            subjectType: "message",
+            subjectId: SUBJECT_ID,
+            reason: "spam",
+        });
+
+        expect(report.subjectText).toBe("spam");
     });
 
     test("rejects reporting a message you wrote (403)", async () => {
@@ -229,7 +307,7 @@ describe("contentReportService — public channel", () => {
 
         expect(result).toEqual({ received: true });
         // No trip context on this channel: the subject is located by id only.
-        expect(mockMessage.findOne).toHaveBeenCalledWith({ _id: SUBJECT_ID }, "text user");
+        expect(mockMessage.findOne).toHaveBeenCalledWith({ _id: SUBJECT_ID }, "text user moderation");
         expect(mockContentReport.create).toHaveBeenCalledWith({
             subjectType: "message",
             subjectId: SUBJECT_ID,
@@ -239,6 +317,7 @@ describe("contentReportService — public channel", () => {
             comment: null,
             subjectText: "insulte",
         });
+        expect(Object.hasOwn(mockContentReport.create.mock.calls[0][0], "reporterEmail")).toBe(false);
     });
 
     test("an unknown subject is accepted silently — no existence oracle", async () => {
@@ -253,6 +332,31 @@ describe("contentReportService — public channel", () => {
         await expect(reportContentAnonymously({ subjectType: "message", subjectId: "not-an-id", reason: "spam" }))
             .resolves.toEqual({ received: true });
         expect(mockMessage.findOne).not.toHaveBeenCalled();
+    });
+
+    test("an unknown subject with a valid email stays a uniform 202, and stores nothing", async () => {
+        // La validité de l'adresse ne dépend pas de l'existence du sujet : le
+        // contrat uniforme du canal public reste indépendant de la base.
+        mockMessage.findOne.mockResolvedValueOnce(null);
+
+        await expect(reportContentAnonymously({
+            subjectType: "message",
+            subjectId: SUBJECT_ID,
+            reason: "spam",
+            reporterEmail: "Tiers@Example.FR"
+        })).resolves.toEqual({ received: true });
+        expect(mockContentReport.create).not.toHaveBeenCalled();
+    });
+
+    test("a malformed subject id plus a valid email is still a uniform 202", async () => {
+        await expect(reportContentAnonymously({
+            subjectType: "message",
+            subjectId: "not-an-id",
+            reason: "spam",
+            reporterEmail: "tiers@example.fr"
+        })).resolves.toEqual({ received: true });
+        expect(mockMessage.findOne).not.toHaveBeenCalled();
+        expect(mockContentReport.create).not.toHaveBeenCalled();
     });
 
     test("a non-string subject id stays a uniform 202, without a DB query", async () => {
@@ -292,6 +396,28 @@ describe("contentReportService — public channel", () => {
 
         await reportContentAnonymously({ subjectType: "message", subjectId: SUBJECT_ID, reason: "spam", comment: "  a l'ecran  " });
         expect(mockContentReport.create.mock.calls[0][0].comment).toBe("a l'ecran");
+    });
+
+    test("the public channel stores the reporter email, which is the art. 16 contact", async () => {
+        // Only this channel can carry an address in v1: it is the sole way an
+        // anonymous reporter can ever be answered (deferred acknowledgement, L9).
+        mockMessage.findOne.mockResolvedValue({ _id: SUBJECT_ID, text: "spam", trip: "trip123" });
+        mockContentReport.create.mockResolvedValue({ _id: "report1" });
+
+        await reportContentAnonymously({ subjectType: "message", subjectId: SUBJECT_ID, reason: "spam", reporterEmail: "Signalant@Example.COM " });
+
+        expect(mockContentReport.create.mock.calls[0][0]).toMatchObject({
+            reporter: null,
+            reporterEmail: "signalant@example.com",
+        });
+    });
+
+    test("a malformed reporter email stays a 422, not a silent drop", async () => {
+        // The uniform 202 protects subject existence, not payload shape: an
+        // address nobody can deliver to must be refused, and nothing is stored.
+        await expect(reportContentAnonymously({ subjectType: "message", subjectId: SUBJECT_ID, reason: "spam", reporterEmail: "nope" }))
+            .rejects.toThrow(InvalidError);
+        expect(mockContentReport.create).not.toHaveBeenCalled();
     });
 });
 

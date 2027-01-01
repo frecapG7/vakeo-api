@@ -1,6 +1,8 @@
 import express from "express";
 import auth from "./auth.mjs";
-import { requireTrustedOrigin } from "../../middlewares/adminAuthMiddleware.mjs";
+import reports from "./reports.mjs";
+import decisions from "./decisions.mjs";
+import { requireAdmin, requireAdminCsrf, requireTrustedOrigin } from "../../middlewares/adminAuthMiddleware.mjs";
 import { NotFoundError } from "../../utils/errors.mjs";
 
 const app = express();
@@ -21,6 +23,19 @@ const app = express();
 app.use(requireTrustedOrigin);
 
 app.use(auth);
+// L2 (file de signalements) et L3 (décisions + masquage) : gardes montées ICI,
+// au niveau du routeur, pour qu'une route ajoutée dans ces sous-routeurs ne
+// puisse pas les oublier. `requireAdminCsrf` s'auto-exempte sur GET/HEAD/OPTIONS.
+//
+// Les gardes sont portées par les seuls préfixes des deux lots, et non par un
+// `app.use(requireAdmin, requireAdminCsrf, reports)` nu : un montage sans chemin
+// s'applique à TOUTE requête qui atteint cette ligne, y compris une route admin
+// inconnue — qui répondrait alors 401 au lieu du 404 de l'attrape-tout, et
+// casserait le contrat de L1 (une faute de frappe dans une URL admin reste
+// lisible sans session). Les deux sous-routeurs gardent donc leur préfixe complet.
+app.use(["/reports", "/moderation"], requireAdmin, requireAdminCsrf);
+app.use(reports);
+app.use(decisions);
 
 // Attrape-tout : une route admin inconnue répond 404 `{ message }` par
 // `errorMiddleware`, comme le reste de l'API. Sans lui, Express renverrait son
