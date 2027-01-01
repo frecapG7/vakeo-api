@@ -10,6 +10,23 @@ const app = express();
 // Le login est la seule porte non authentifiée du back-office, et le seul endroit
 // où un mot de passe peut être deviné : 10 essais / 15 min / IP. Bien plus serré
 // que le limiteur global (1000/15min), qui protège du volume, pas du bourrage.
+/**
+ * Clé du limiteur de login, dans les deux modes d'exploitation. `ipKeyGenerator`
+ * fait la même chose dans les deux cas : IPv4 telle quelle, IPv4 mappée
+ * `::ffff:a.b.c.d` ramenée à `a.b.c.d` (le même client, un seul seau), et IPv6
+ * groupée par préfixe /56. Sans ce groupement, un client qui rotate ses adresses
+ * temporaires (RFC 4941) obtient un seau neuf par adresse et contourne le quota
+ * de 10 essais — c'était le cas de la branche sans proxy avant la review #89.
+ * Une entrée qui n'est pas une IP (socket absent) passe telle quelle : le seau
+ * « unknown-remote-address » reste unique et explicite.
+ */
+export const adminLoginKeyGenerator = (req) => {
+    const ip = config.trustProxyHops > 0
+        ? req.ip
+        : (req.socket.remoteAddress ?? "unknown-remote-address");
+    return ipKeyGenerator(ip);
+};
+
 export const adminLoginLimiter = rateLimit({
     windowMs: 15 * 60 * 1000,
     limit: 10,
@@ -27,8 +44,7 @@ export const adminLoginLimiter = rateLimit({
     // - derrière un proxy de confiance (TRUST_PROXY_HOPS > 0), `req.ip` vient du
     //   X-Forwarded-For que Traefik complète avec l'adresse réelle : c'est la
     //   seule granularité par client disponible, et le conteneur n'est alors pas
-    //   publié. `ipKeyGenerator` regroupe les IPv6 par préfixe, sinon un client
-    //   IPv6 change de seau à chaque adresse temporaire ;
+    //   publié ;
     // - hors proxy (hops = 0 : dev, conteneur exposé), `req.ip` sortirait d'un
     //   en-tête que l'appelant fabrique — une valeur neuve à chaque essai
     //   rendrait la limite décorative. Seul le pair TCP fait alors foi.
@@ -36,14 +52,7 @@ export const adminLoginLimiter = rateLimit({
     // production, TRUST_PROXY_HOPS doit valoir 0. `config.mjs` valide la valeur
     // (entier ≥ 0) et `index.mjs` s'en sert aussi pour `trust proxy`, donc les
     // deux lectures ne peuvent pas diverger.
-    keyGenerator: (req) => {
-        if (config.trustProxyHops > 0) return ipKeyGenerator(req.ip);
-
-        // `::ffff:82.64.12.34` et `82.64.12.34` sont le même client : sans
-        // normalisation il aurait deux seaux.
-        const remote = req.socket.remoteAddress ?? "unknown-remote-address";
-        return remote.startsWith("::ffff:") ? remote.slice(7) : remote;
-    }
+    keyGenerator: adminLoginKeyGenerator
 });
 
 /**
