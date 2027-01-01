@@ -57,6 +57,9 @@ const mockContentReportService = {
     reportContent: jest.fn(),
     reportContentAnonymously: jest.fn(),
     getReportedSubjectIds: jest.fn(),
+    // Export consommé par le back-office (issue #87) : le mock doit fournir
+    // TOUS les exports importés, ESM validant les imports nommés.
+    resolveSubject: jest.fn(),
 };
 
 jest.unstable_mockModule("../../services/tripService.mjs", () => mockTripService);
@@ -554,5 +557,84 @@ describe("v3 content reports", () => {
         });
 
         expect(res.status).toBe(422);
+    });
+
+    test("member report transmits reporterEmail RAW — the service normalizes", async () => {
+        mockTripUserService.getTripUserByToken.mockResolvedValueOnce(memberUser);
+        mockTripService.getTrip.mockResolvedValueOnce(fakeTrip());
+        mockContentReportService.reportContent.mockResolvedValueOnce({
+            report: { _id: "report1", reporterEmail: "alice@example.fr" },
+            alreadyReported: false,
+        });
+
+        const res = await fetch(genericUrl(), {
+            method: "POST",
+            headers: { "Content-Type": "application/json", "x-user-token": "tok-alice" },
+            body: JSON.stringify({
+                subjectType: "message",
+                subjectId: "msg1",
+                reason: "spam",
+                reporterEmail: "  Alice@Example.FR  ",
+            }),
+        });
+
+        expect(res.status).toBe(201);
+        // La forme de l'adresse appartient au service (utils/reporterEmail), pas
+        // à la route : elle transmet la valeur brute.
+        expect(mockContentReportService.reportContent).toHaveBeenCalledWith("trip123", "member1", {
+            subjectType: "message",
+            subjectId: "msg1",
+            reason: "spam",
+            comment: undefined,
+            reporterEmail: "  Alice@Example.FR  ",
+        });
+    });
+
+    test("public report transmits reporterEmail and keeps the uniform 202", async () => {
+        mockContentReportService.reportContentAnonymously.mockResolvedValueOnce({ received: true });
+
+        const res = await fetch(`${baseUrl}/reports`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+                subjectType: "message",
+                subjectId: "msg1",
+                reason: "illicit",
+                reporterEmail: "Tiers@Example.FR",
+            }),
+        });
+
+        expect(res.status).toBe(202);
+        expect(await res.json()).toEqual({ received: true });
+        expect(mockContentReportService.reportContentAnonymously).toHaveBeenCalledWith({
+            subjectType: "message",
+            subjectId: "msg1",
+            reason: "illicit",
+            comment: undefined,
+            reporterEmail: "Tiers@Example.FR",
+        });
+    });
+
+    test("a malformed reporterEmail surfaces 422 on both channels, with the message read", async () => {
+        mockTripUserService.getTripUserByToken.mockResolvedValueOnce(memberUser);
+        mockTripService.getTrip.mockResolvedValueOnce(fakeTrip());
+        mockContentReportService.reportContent.mockRejectedValueOnce(new InvalidError("reporterEmail is not a valid address"));
+
+        const member = await fetch(genericUrl(), {
+            method: "POST",
+            headers: { "Content-Type": "application/json", "x-user-token": "tok-alice" },
+            body: JSON.stringify({ subjectType: "message", subjectId: "msg1", reason: "spam", reporterEmail: "nope" }),
+        });
+        expect(member.status).toBe(422);
+        expect(await member.json()).toEqual({ message: "reporterEmail is not a valid address" });
+
+        mockContentReportService.reportContentAnonymously.mockRejectedValueOnce(new InvalidError("reporterEmail is not a valid address"));
+        const anonymous = await fetch(`${baseUrl}/reports`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ subjectType: "message", subjectId: "msg1", reason: "spam", reporterEmail: "nope" }),
+        });
+        expect(anonymous.status).toBe(422);
+        expect(await anonymous.json()).toEqual({ message: "reporterEmail is not a valid address" });
     });
 });

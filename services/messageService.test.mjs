@@ -40,6 +40,26 @@ describe("messageService — reactions whitelist", () => {
     });
 });
 
+describe("messageModel — moderation schema", () => {
+    test("moderation is absent on a new message (absent = visible)", () => {
+        // Sous-schéma unique, pas un chemin imbriqué : un chemin littéral
+        // existerait en `{}` sur tous les documents neufs.
+        expect(Message.schema.path("moderation")).toBeDefined();
+        expect(new Message({ text: "hi", trip: "65c1cccccccccccccccccc01", user: "65c1dddddddddddddddddd01" }).moderation)
+            .toBeUndefined();
+        expect(Message.schema.path("moderation._id")).toBeUndefined();
+    });
+
+    test("only the removed state exists, and it records who/when/why", () => {
+        expect(Message.schema.path("moderation.state").options.enum).toEqual(["removed"]);
+        expect(Message.schema.path("moderation.at").instance).toBe("Date");
+        expect(Message.schema.path("moderation.by").options.ref).toBe("AdminUser");
+        expect(Message.schema.path("moderation.decisionId").options.ref).toBe("ModerationDecision");
+        expect(Message.schema.path("moderation.reasonCode").options.enum)
+            .toEqual(["spam", "harassment", "illicit", "other"]);
+    });
+});
+
 /**
  * DB-backed reaction flows (add/remove against MongoDB, including the
  * concurrent first-reaction race) require a live connection and are
