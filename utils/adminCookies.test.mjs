@@ -16,7 +16,7 @@ import {
 
 const CONFIG = {
     adminCookieSecure: true,
-    adminSessionTtlHours: 12,
+    adminSessionTtlHours: 8,
     adminCookieDomain: "allinapp.fr"
 };
 
@@ -24,7 +24,7 @@ const CONFIG = {
 // ENVIRONMENT (c'est ce que faisait l'ancien défaut, et il échouait ouvert).
 const DEV_CONFIG = {
     adminCookieSecure: false,
-    adminSessionTtlHours: 12,
+    adminSessionTtlHours: 8,
     adminCookieDomain: null
 };
 
@@ -112,7 +112,7 @@ describe("adminCookies", () => {
         expect(session.attributes).toContain("Path=/");
         expect(session.attributes).toContain("Domain=allinapp.fr");
         // Max-Age suit la config : cookie et ligne de session expirent ensemble
-        expect(session.attributes).toContain(`Max-Age=${12 * 3600}`);
+        expect(session.attributes).toContain(`Max-Age=${8 * 3600}`);
     });
 
     test("CSRF cookie is readable by the front (no HttpOnly), same scope otherwise", () => {
@@ -138,7 +138,7 @@ describe("adminCookies", () => {
 
     test("Secure is on unless the config says false (fail-closed default)", () => {
         // config sans le drapeau (objet incomplet, ancien appelant) : Secure reste posé
-        const [session] = adminCookies("sid", "csrf", { adminSessionTtlHours: 12 }).map(parseSetCookie);
+        const [session] = adminCookies("sid", "csrf", { adminSessionTtlHours: 8 }).map(parseSetCookie);
         expect(session.attributes).toContain("Secure");
     });
 
@@ -151,13 +151,13 @@ describe("adminCookies", () => {
         // ordre de la lib : Max-Age, Domain, Path, HttpOnly, Secure, SameSite —
         // différent de l'ancien sérialiseur maison, figé ici au caractère près
         expect(adminCookies("sid-value", "csrf-value", CONFIG)).toEqual([
-            `${ADMIN_SESSION_COOKIE}=sid-value; Max-Age=${12 * 3600}; Domain=allinapp.fr; Path=/; HttpOnly; Secure; SameSite=Lax`,
-            `${ADMIN_CSRF_COOKIE}=csrf-value; Max-Age=${12 * 3600}; Domain=allinapp.fr; Path=/; Secure; SameSite=Lax`
+            `${ADMIN_SESSION_COOKIE}=sid-value; Max-Age=${8 * 3600}; Domain=allinapp.fr; Path=/; HttpOnly; Secure; SameSite=Lax`,
+            `${ADMIN_CSRF_COOKIE}=csrf-value; Max-Age=${8 * 3600}; Domain=allinapp.fr; Path=/; Secure; SameSite=Lax`
         ]);
         // dev : ni Domain ni Secure
         expect(adminCookies("sid", "csrf", DEV_CONFIG)).toEqual([
-            `${ADMIN_SESSION_COOKIE}=sid; Max-Age=${12 * 3600}; Path=/; HttpOnly; SameSite=Lax`,
-            `${ADMIN_CSRF_COOKIE}=csrf; Max-Age=${12 * 3600}; Path=/; SameSite=Lax`
+            `${ADMIN_SESSION_COOKIE}=sid; Max-Age=${8 * 3600}; Path=/; HttpOnly; SameSite=Lax`,
+            `${ADMIN_CSRF_COOKIE}=csrf; Max-Age=${8 * 3600}; Path=/; SameSite=Lax`
         ]);
     });
 });

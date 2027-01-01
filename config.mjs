@@ -9,7 +9,11 @@ if (typeof tokenSecret !== "string" || tokenSecret.length < 32)
 // TOKEN_SECRET : une valeur aberrante (0, négative, "12h") produirait des
 // sessions expirées à la naissance ou un TTL silencieusement NaN — mieux vaut
 // refuser de démarrer que de découvrir la panne à la première connexion.
-const adminSessionTtlHoursRaw = process.env.ADMIN_SESSION_TTL_HOURS ?? "12";
+// Défaut 8 h : la session est à durée FIXE (pas de refresh glissant), donc le
+// TTL est aussi la fenêtre pendant laquelle un cookie volé reste utilisable.
+// Plus court coûte une reconnexion, plus long coûte de la surface ; réductible
+// en prod via ADMIN_SESSION_TTL_HOURS sans toucher au code.
+const adminSessionTtlHoursRaw = process.env.ADMIN_SESSION_TTL_HOURS ?? "8";
 const adminSessionTtlHours = Number(adminSessionTtlHoursRaw);
 if (!/^\d+$/.test(String(adminSessionTtlHoursRaw).trim()) || !Number.isInteger(adminSessionTtlHours) || adminSessionTtlHours <= 0)
     throw new Error("ADMIN_SESSION_TTL_HOURS must be a positive integer - refusing to start");
