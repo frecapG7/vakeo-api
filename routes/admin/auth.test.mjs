@@ -226,8 +226,9 @@ describe("POST /admin/auth/login", () => {
         expect(notAnEmail.status).toBe(422);
         expect(await notAnEmail.json()).toEqual({ message: "email is not a valid address" });
 
-        // un email qui ne peut pas correspondre à un compte ne doit pas coûter une
-        // lecture en base ni consumer un essai du quota de 10
+        // un email qui ne peut pas correspondre à un compte ne doit coûter ni
+        // lecture en base ni scrypt (le limiteur, monté avant le handler, compte
+        // cela dit la requête dans le quota de 10)
         expect(mockAdminUser.findOne).not.toHaveBeenCalled();
         expect(mockAdminSession.create).not.toHaveBeenCalled();
     });

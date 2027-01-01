@@ -66,8 +66,10 @@ const normalizeEmail = (email) => (typeof email === "string" ? email.trim().toLo
  * Forme minimale d'une adresse email : une partie locale, un domaine, un point.
  * Volontairement permissif (pas de RFC 5322) : le but est de refuser une saisie
  * qui ne peut pas correspondre à un compte — la vérité reste l'index unique de
- * la collection. Un email malformé doit être une 422, pas un 401 qui
- * consommerait un essai du quota de login.
+ * la collection. Un email malformé doit être une 422 plutôt qu'un 401
+ * « credentials » : la forme n'est pas un secret de compte, et le 422 évite la
+ * lecture en base (le limiteur de route compte la requête dans le quota dans
+ * tous les cas).
  * @param {string} email - adresse déjà normalisée
  * @returns {boolean} vrai si la forme est plausible
  */
@@ -171,9 +173,11 @@ export const login = async (email, password, { ip, userAgent } = {}) => {
         throw new InvalidError("email and password are required");
 
     const normalizedEmail = normalizeEmail(email);
-    // Forme invalide = 422, et surtout aucune lecture en base : laisser partir
-    // "notanemail" en `findOne` en ferait un 401 « credentials » et brûlerait un
-    // essai du quota de 10 pour une requête qui ne peut pas aboutir.
+    // Forme invalide = 422, et surtout aucune lecture en base ni scrypt : laisser
+    // partir "notanemail" en `findOne` en ferait un 401 « credentials » — un
+    // oracle de forme — pour une requête qui ne peut pas aboutir. (Le limiteur
+    // de route compte la requête dans le quota de 10 dans tous les cas, avant
+    // cette validation.)
     if (!isEmail(normalizedEmail))
         throw new InvalidError("email is not a valid address");
 
