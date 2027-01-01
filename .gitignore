@@ -6,3 +6,4 @@ dist
 .vibe
 
 archived_docs/
+.vscode/
