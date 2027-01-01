@@ -1,13 +1,14 @@
 import crypto from "crypto";
+import { parse, serialize } from "cookie";
 
 /**
  * Transport des cookies de session du back-office (spec admin §5.2 / §5.4).
  *
  * Helpers purs : construction des en-têtes `Set-Cookie`, lecture de l'en-tête
- * `Cookie` entrant, comparaison à temps constant du jeton CSRF. Le parsing de
- * `Cookie` est fait à la main — le seul cookie du projet tient dans deux
- * attributs, et `cookie-parser` serait une dépendance pour une analyse de 10
- * lignes.
+ * `Cookie` entrant, comparaison à temps constant du jeton CSRF. Le parsing et
+ * la sérialisation sont délégués au package `cookie` (dépendance directe,
+ * ajoutée sur demande explicite — cela remplace l'ancien parsing maison) ;
+ * `constantTimeEquals` et `mintCsrfToken` restent sur `node:crypto`.
  */
 
 /** Cookie de session : le secret lui-même. */
@@ -22,40 +23,27 @@ export const ADMIN_CSRF_HEADER = "x-admin-csrf";
 const CSRF_TOKEN_BYTES = 32;
 
 /**
- * Extrait les paires nom/valeur d'un en-tête `Cookie`.
- * Un segment malformé est ignoré plutôt que de faire échouer la requête : un
- * cookie étranger ne doit pas pouvoir bloquer l'authentification.
+ * Extrait les paires nom/valeur d'un en-tête `Cookie`, via `cookie.parse`.
+ * Un segment sans `=` est ignoré par la lib plutôt que de faire échouer la
+ * requête : un cookie étranger ne doit pas pouvoir bloquer l'authentification.
+ * Une valeur au percent-encodage invalide est gardée brute (pas de throw).
  *
- * En cas de doublon de nom, la DERNIÈRE occurrence gagne (`cookies[name]`
- * écrase). C'est le comportement voulu, pas un effet de bord : la RFC 6265 §5.4
- * impose d'envoyer les cookies du chemin le plus long au plus court, donc notre
- * cookie `Path=/` arrive en dernier — un cookie homonyme plus spécifique, lui,
- * arrive avant et ne peut pas usurper la session.
+ * En cas de doublon de nom, la PREMIÈRE occurrence gagne (« only assign once »
+ * dans `cookie.parse`) — c'est le comportement figé par la spec #86. Il
+ * remplace l'ancien parsing maison, où la DERNIÈRE occurrence gagnait : avec
+ * l'ordre d'envoi RFC 6265 §5.4 (chemin le plus long d'abord), un cookie
+ * homonyme plus spécifique, envoyé avant le nôtre, masque désormais le cookie
+ * `Path=/` au lieu d'être masqué par lui.
  *
  * @param {string|undefined} header - contenu brut de l'en-tête `Cookie`
  * @returns {Object<string, string>} paires décodées (objet vide si absent)
  */
 export const parseCookies = (header) => {
-    const cookies = {};
-    if (typeof header !== "string") return cookies;
+    // `cookie.parse` lève un TypeError sur une entrée non chaîne : un en-tête
+    // absent ou unusable doit rendre un objet vide, pas une erreur.
+    if (typeof header !== "string") return {};
 
-    for (const segment of header.split(";")) {
-        const separator = segment.indexOf("=");
-        if (separator < 1) continue;
-
-        const name = segment.slice(0, separator).trim();
-        const value = segment.slice(separator + 1).trim();
-        if (!name) continue;
-
-        try {
-            cookies[name] = decodeURIComponent(value);
-        } catch {
-            // Valeur non percent-encodée : on la garde telle quelle.
-            cookies[name] = value;
-        }
-    }
-
-    return cookies;
+    return parse(header);
 };
 
 /**
@@ -87,28 +75,33 @@ export const constantTimeEquals = (a, b) => {
 export const mintCsrfToken = () => crypto.randomBytes(CSRF_TOKEN_BYTES).toString("base64url");
 
 /**
- * Sérialise un `Set-Cookie`.
+ * Sérialise un `Set-Cookie` via `cookie.serialize` : validation RFC du nom et
+ * de la valeur, encodage percent de la valeur (sans effet sur nos tokens
+ * base64url). L'ordre des attributs est celui de la lib — `Max-Age`, `Domain`,
+ * `Path`, `HttpOnly`, `Secure`, `SameSite` — il diffère de l'ancien
+ * sérialiseur maison, sans conséquence pour les navigateurs.
+ *
+ * HttpOnly : le JS ne peut pas lire le cookie, donc une XSS ne peut pas
+ * exfiltrer la session. Le cookie CSRF y échappe volontairement (voir
+ * `adminCookies`). SameSite=Lax : le front (admin.allinapp.fr) et l'API
+ * (api.allinapp.fr) sont sur le même site (eTLD+1 allinapp.fr), le cookie
+ * circule donc ; en revanche aucun POST cross-site ne l'emporte.
+ *
  * @param {string} name - nom du cookie
- * @param {string} value - valeur (déjà encodée si besoin)
+ * @param {string} value - valeur (encodée par la lib si besoin)
  * @param {object} options - `{ maxAgeSeconds, httpOnly, secure, domain }`
  * @returns {string} valeur de l'en-tête
  */
-const serializeCookie = (name, value, { maxAgeSeconds, httpOnly, secure, domain }) => {
-    const parts = [`${name}=${value}`, "Path=/", `Max-Age=${maxAgeSeconds}`];
-
-    // HttpOnly : le JS ne peut pas lire le cookie, donc une XSS ne peut pas
-    // exfiltrer la session. Le cookie CSRF y échappe volontairement (voir plus bas).
-    if (httpOnly) parts.push("HttpOnly");
-
-    // SameSite=Lax : le front (admin.allinapp.fr) et l'API (api.allinapp.fr)
-    // sont sur le même site (eTLD+1 allinapp.fr), le cookie circule donc ; en
-    // revanche aucun POST cross-site ne l'emporte.
-    parts.push("SameSite=Lax");
-    if (secure) parts.push("Secure");
-    if (domain) parts.push(`Domain=${domain}`);
-
-    return parts.join("; ");
-};
+const serializeCookie = (name, value, { maxAgeSeconds, httpOnly, secure, domain }) =>
+    serialize(name, value, {
+        maxAge: maxAgeSeconds,
+        // `null`/`undefined` : l'attribut Domain est omis (dev sans ADMIN_COOKIE_DOMAIN)
+        domain: domain ?? undefined,
+        path: "/",
+        httpOnly,
+        secure,
+        sameSite: "lax"
+    });
 
 /**
  * Construit les deux `Set-Cookie` d'une session qui vient d'être ouverte.

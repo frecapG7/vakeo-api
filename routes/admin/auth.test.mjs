@@ -472,10 +472,11 @@ describe("CSRF and cookie edge cases", () => {
         expect(mockAdminSession.findOne).not.toHaveBeenCalled();
     });
 
-    test("a duplicated session cookie: the last occurrence wins", async () => {
-        // RFC 6265 §5.4 : les cookies au chemin le plus long partent en premier,
-        // donc celui de l'API (Path=/) est le dernier — il ne peut pas être
-        // coiffé par un homonyme plus spécifique posé ailleurs.
+    test("a duplicated session cookie: the first occurrence wins", async () => {
+        // cookie.parse ne réassigne pas un nom déjà vu (« only assign once ») :
+        // la PREMIÈRE occurrence gagne — comportement figé par la spec #86.
+        // Avec l'ordre d'envoi RFC 6265 §5.4 (chemin le plus long d'abord), un
+        // homonyme plus spécifique envoyé avant le nôtre masque le cookie Path=/.
         givenSessionLookup({ _id: "sess1", lastSeenAt: new Date(), admin: await adminRow() });
 
         const res = await fetch(`${baseUrl}/admin/auth/me`, {
@@ -484,7 +485,7 @@ describe("CSRF and cookie edge cases", () => {
 
         expect(res.status).toBe(200);
         expect(mockAdminSession.findOne).toHaveBeenCalledWith({
-            tokenHash: hashToken("second"),
+            tokenHash: hashToken("first"),
             expiresAt: { $gt: expect.any(Date) }
         });
     });

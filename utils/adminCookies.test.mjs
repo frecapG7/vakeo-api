@@ -59,8 +59,18 @@ describe("parseCookies", () => {
     });
 
     test("skips a malformed segment instead of failing the request", () => {
-        // un cookie étranger ne doit pas pouvoir bloquer l'authentification
-        expect(parseCookies("novalue; ok=1; =orphan")).toEqual({ ok: "1" });
+        // un cookie étranger ne doit pas pouvoir bloquer l'authentification :
+        // cookie.parse ignore un segment sans '='
+        expect(parseCookies("novalue; ok=1")).toEqual({ ok: "1" });
+        // un segment au nom vide produit une clé vide chez cookie.parse —
+        // inoffensif : les middlewares ne lisent que des noms connus
+        expect(parseCookies("=orphan; ok=1")).toEqual({ "": "orphan", ok: "1" });
+    });
+
+    test("a duplicated name: the FIRST occurrence wins (cookie.parse, spec #86)", () => {
+        // « only assign once » dans cookie.parse — remplace l'ancien parsing
+        // maison, où la dernière occurrence gagnait
+        expect(parseCookies("a=first; a=second")).toEqual({ a: "first" });
     });
 });
 
@@ -136,6 +146,20 @@ describe("adminCookies", () => {
         const [session] = adminCookies("sid", "csrf", { ...CONFIG, adminSessionTtlHours: 1 }).map(parseSetCookie);
         expect(session.attributes).toContain(`Max-Age=${3600}`);
     });
+
+    test("exact Set-Cookie strings follow the cookie package attribute order", () => {
+        // ordre de la lib : Max-Age, Domain, Path, HttpOnly, Secure, SameSite —
+        // différent de l'ancien sérialiseur maison, figé ici au caractère près
+        expect(adminCookies("sid-value", "csrf-value", CONFIG)).toEqual([
+            `${ADMIN_SESSION_COOKIE}=sid-value; Max-Age=${12 * 3600}; Domain=allinapp.fr; Path=/; HttpOnly; Secure; SameSite=Lax`,
+            `${ADMIN_CSRF_COOKIE}=csrf-value; Max-Age=${12 * 3600}; Domain=allinapp.fr; Path=/; Secure; SameSite=Lax`
+        ]);
+        // dev : ni Domain ni Secure
+        expect(adminCookies("sid", "csrf", DEV_CONFIG)).toEqual([
+            `${ADMIN_SESSION_COOKIE}=sid; Max-Age=${12 * 3600}; Path=/; HttpOnly; SameSite=Lax`,
+            `${ADMIN_CSRF_COOKIE}=csrf; Max-Age=${12 * 3600}; Path=/; SameSite=Lax`
+        ]);
+    });
 });
 
 describe("clearedAdminCookies", () => {
@@ -151,5 +175,12 @@ describe("clearedAdminCookies", () => {
         // les drapeaux doivent rester alignés, sinon le navigateur garde le cookie
         expect(session.attributes).toContain("HttpOnly");
         expect(csrf.attributes).not.toContain("HttpOnly");
+    });
+
+    test("exact Set-Cookie strings follow the cookie package attribute order", () => {
+        expect(clearedAdminCookies(CONFIG)).toEqual([
+            `${ADMIN_SESSION_COOKIE}=; Max-Age=0; Domain=allinapp.fr; Path=/; HttpOnly; Secure; SameSite=Lax`,
+            `${ADMIN_CSRF_COOKIE}=; Max-Age=0; Domain=allinapp.fr; Path=/; Secure; SameSite=Lax`
+        ]);
     });
 });
