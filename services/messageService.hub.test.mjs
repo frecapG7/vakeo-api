@@ -62,6 +62,7 @@ describe("messageService.getHubConversations — projections des lookups", () =>
             const lookup = lookupFor(pipeline, from);
             const match = lookup.pipeline.find((stage) => stage.$match).$match;
             expect(match.$expr.$eq).toHaveLength(2);
+            expect(lookup.pipeline.some((stage) => stage.$count)).toBe(false);
         }
     });
 
@@ -77,6 +78,27 @@ describe("messageService.getHubConversations — projections des lookups", () =>
         });
     });
 
+    test("les $unwind qui scalarisent eventData et userData sont épinglés dans le pipeline", async () => {
+        const pipeline = await capturePipeline();
+
+        // La shape scalaire de `lastMessageUser` et le `$ifNull` de `title` ne
+        // tiennent que si ces aplatissements s'exécutent entre les lookups et
+        // le $project final. Les asserter ici : sans cela, la suite resterait
+        // verte si l'un d'eux était supprimé (review PR #91).
+        const projectIndex = pipeline.findIndex((stage) => stage.$project);
+        const lastLookupIndex = pipeline.reduce(
+            (acc, stage, index) => (stage.$lookup ? index : acc),
+            -1
+        );
+
+        for (const path of ["$eventData", "$userData"]) {
+            const unwindIndex = pipeline.findIndex((stage) => stage.$unwind?.path === path);
+            expect(unwindIndex).toBeGreaterThan(lastLookupIndex);
+            expect(unwindIndex).toBeLessThan(projectIndex);
+            expect(pipeline[unwindIndex].$unwind.preserveNullAndEmptyArrays).toBe(true);
+        }
+    });
+
     test("aucune étape du pipeline ne référence le token de siège", async () => {
         const pipeline = await capturePipeline();
         const serialized = JSON.stringify(pipeline);
@@ -86,7 +108,10 @@ describe("messageService.getHubConversations — projections des lookups", () =>
         expect(serialized).not.toContain("restrictions");
     });
 
-    test("la conversation servie garde exactement ses six clés", async () => {
+    // Passthrough uniquement : le résultat mocké est écrit à la main, ce test
+    // vérifie que le service ne retouche pas ce que Mongo renvoie. La shape
+    // elle-même est épinglée par les tests sur le pipeline capturé.
+    test("getHubConversations ne transforme pas le résultat de l'aggregate", async () => {
         const spy = jest.spyOn(Message, "aggregate").mockResolvedValueOnce([
             {
                 conversationId: "65f1c0a1b2c3d4e5f6071811",
