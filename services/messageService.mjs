@@ -228,19 +228,32 @@ export const getHubConversations = async (tripId, userId = null) => {
                 lastMessageUserId: { $first: "$user" }
             }
         },
+        // Pipeline lookups rather than localField/foreignField: `select: false`
+        // does not exist in an aggregation, so a plain $lookup hands back the
+        // whole joined document. For `tripusers` that document carries `token`,
+        // the seat's identity secret (v3 auth). Two independent layers keep it
+        // off the wire, either sufficient alone today: this lookup-level
+        // projection, and the field-by-field rebuild in the final $project
+        // below. Both stay — each is the other's regression net.
         {
             $lookup: {
                 from: "events",
-                localField: "_id",
-                foreignField: "_id",
+                let: { eventId: "$_id" },
+                pipeline: [
+                    { $match: { $expr: { $eq: ["$_id", "$$eventId"] } } },
+                    { $project: { _id: 1, name: 1 } }
+                ],
                 as: "eventData"
             }
         },
         {
             $lookup: {
                 from: "tripusers",
-                localField: "lastMessageUserId",
-                foreignField: "_id",
+                let: { userId: "$lastMessageUserId" },
+                pipeline: [
+                    { $match: { $expr: { $eq: ["$_id", "$$userId"] } } },
+                    { $project: { _id: 1, name: 1, avatar: 1 } }
+                ],
                 as: "userData"
             }
         },
@@ -275,7 +288,14 @@ export const getHubConversations = async (tripId, userId = null) => {
                 title: { $ifNull: ["$eventData.name", "General"] },
                 lastMessage: "$lastMessage.text",
                 lastMessageDate: "$lastMessage.createdAt",
-                lastMessageUser: "$userData",
+                lastMessageUser: {
+                    // Rebuilt field by field, not `"$userData"`: if the lookup
+                    // above ever regresses to a plain join, this still cannot
+                    // re-emit the raw TripUser document.
+                    _id: "$userData._id",
+                    name: "$userData.name",
+                    avatar: "$userData.avatar"
+                },
                 unreadCount: { $ifNull: [{ $arrayElemAt: ["$unread.count", 0] }, 0] }
             }
         }
