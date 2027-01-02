@@ -108,20 +108,20 @@ describe("messageService.getHubConversations — projections des lookups", () =>
         expect(serialized).not.toContain("restrictions");
     });
 
-    // Passthrough uniquement : le résultat mocké est écrit à la main, ce test
-    // vérifie que le service ne retouche pas ce que Mongo renvoie. La shape
-    // elle-même est épinglée par les tests sur le pipeline capturé.
+    // Passthrough valeur pour valeur : le résultat mocké est écrit à la main,
+    // ce test vérifie par toEqual profond que le service renvoie ce que Mongo
+    // renvoie, sans transformation de forme NI de valeur. La shape elle-même
+    // est épinglée par les tests sur le pipeline capturé.
     test("getHubConversations ne transforme pas le résultat de l'aggregate", async () => {
-        const spy = jest.spyOn(Message, "aggregate").mockResolvedValueOnce([
-            {
-                conversationId: "65f1c0a1b2c3d4e5f6071811",
-                title: "Road trip Albanie",
-                lastMessage: "on part à 8h",
-                lastMessageDate: new Date("2026-01-01T10:00:00.000Z"),
-                lastMessageUser: { _id: "65f1c0a1b2c3d4e5f6071820", name: "Alex", avatar: null },
-                unreadCount: 2
-            }
-        ]);
+        const mocked = {
+            conversationId: "65f1c0a1b2c3d4e5f6071811",
+            title: "Road trip Albanie",
+            lastMessage: "on part à 8h",
+            lastMessageDate: new Date("2026-01-01T10:00:00.000Z"),
+            lastMessageUser: { _id: "65f1c0a1b2c3d4e5f6071820", name: "Alex", avatar: null },
+            unreadCount: 2
+        };
+        const spy = jest.spyOn(Message, "aggregate").mockResolvedValueOnce([mocked]);
 
         try {
             const [conversation] = await getHubConversations(
@@ -129,15 +129,7 @@ describe("messageService.getHubConversations — projections des lookups", () =>
                 "65f1c0a1b2c3d4e5f6071820"
             );
 
-            expect(Object.keys(conversation).sort()).toEqual([
-                "conversationId",
-                "lastMessage",
-                "lastMessageDate",
-                "lastMessageUser",
-                "title",
-                "unreadCount"
-            ]);
-            expect(Object.keys(conversation.lastMessageUser).sort()).toEqual(["_id", "avatar", "name"]);
+            expect(conversation).toEqual(mocked);
         } finally {
             spy.mockRestore();
         }

@@ -231,8 +231,10 @@ export const getHubConversations = async (tripId, userId = null) => {
         // Pipeline lookups rather than localField/foreignField: `select: false`
         // does not exist in an aggregation, so a plain $lookup hands back the
         // whole joined document. For `tripusers` that document carries `token`,
-        // the seat's identity secret (v3 auth) — projecting here is the only
-        // thing that keeps it off the wire.
+        // the seat's identity secret (v3 auth). Two independent layers keep it
+        // off the wire, either sufficient alone today: this lookup-level
+        // projection, and the field-by-field rebuild in the final $project
+        // below. Both stay — each is the other's regression net.
         {
             $lookup: {
                 from: "events",
